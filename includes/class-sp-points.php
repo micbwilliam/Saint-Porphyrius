@@ -320,6 +320,9 @@ class SP_Points {
         // Admins are an invisible, unlimited points source — never rank them.
         $where .= $this->get_unranked_exclusion_sql();
 
+        // An account that no longer exists is never ranked, whatever is left in the log.
+        $where .= " AND user_id IN (SELECT ID FROM {$wpdb->users})";
+
         // No HAVING here: the leaderboard's "> 0" is applied when slicing, so that rank
         // and the community page can still see members on zero or negative totals.
         $rows = $wpdb->get_results(
