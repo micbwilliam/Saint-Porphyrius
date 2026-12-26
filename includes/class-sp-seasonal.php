@@ -346,7 +346,7 @@ class SP_Seasonal {
             // add_option() only succeeds for the first caller, so overlapping cron
             // runs cannot announce the same gift twice.
             $flag = 'sp_seasonal_announced_' . $key . '_' . $this->get_edition($gift);
-            if (get_option($flag) || !add_option($flag, time(), '', 'no')) {
+            if (get_option($flag) || !add_option($flag, 1, '', 'no')) {
                 continue;
             }
 

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.11.1] - 2026-12-26
+
+### Fixed
+
+Findings from the independent review of 6.11.0. None was a security hole; all are corrections.
+
+- **A points-free member whose balance was below zero could not submit an excuse** — the balance check still ran with a cost of 0 and answered "you need 0 points". The check now only applies when there is something to pay, and the button no longer reads "(-0 points)".
+- **A deleted member's devices kept receiving every broadcast.** Their push subscriptions are now removed with the account.
+- **Connection failures to a push service were logged with an empty reason** (DNS, TLS, refused, timeout), which would have made a first-day problem impossible to diagnose. The real error is recorded now.
+- **A problem on our own server while encrypting a notification switched the member's device off** as if it had gone away. Only an invalid device key does that now; anything else is retried.
+- **Two queue runs overlapping could re-send the first part of a large broadcast** (more than 100 devices): the job is re-read after it is claimed, and a broadcast that continues from the request is stored with its position in a single write.
+- A migration that failed to create the subscriptions table or add the queue columns could be recorded as done. It now fails loudly and is retried.
+- Admin subscriber list read a column the new table does not have (a PHP warning per row); the "points awarded" badge works again.
+- The gift announcement lock is now strict, a malformed subscribe request no longer causes a server error, and a deprecation notice on PHP 8.5 is gone.
+
 ## [6.11.0] - 2026-12-26
 
 ### Added

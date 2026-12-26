@@ -1251,12 +1251,12 @@ if ($bus_booking_enabled) {
                         <!-- User balance -->
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; padding: 12px; background: var(--sp-background); border-radius: var(--sp-radius-md);">
                             <span style="color: var(--sp-text-secondary);"><?php _e('رصيدك الحالي:', 'saint-porphyrius'); ?></span>
-                            <span style="font-weight: 600; color: <?php echo $user_balance >= $excuse_cost['cost'] ? 'var(--sp-success)' : 'var(--sp-error)'; ?>;">
+                            <span style="font-weight: 600; color: <?php echo ($excuse_cost['cost'] <= 0 || $user_balance >= $excuse_cost['cost']) ? 'var(--sp-success)' : 'var(--sp-error)'; ?>;">
                                 <?php echo esc_html($user_balance); ?> <?php _e('نقطة', 'saint-porphyrius'); ?>
                             </span>
                         </div>
                         
-                        <?php if ($user_balance < $excuse_cost['cost']): ?>
+                        <?php if ($excuse_cost['cost'] > 0 && $user_balance < $excuse_cost['cost']): ?>
                             <div style="background: var(--sp-error-light); padding: 12px; border-radius: var(--sp-radius-md); text-align: center;">
                                 <span class="dashicons dashicons-warning" style="color: var(--sp-error);"></span>
                                 <p style="margin: 8px 0 0; color: #991B1B;">
@@ -1290,7 +1290,7 @@ if ($bus_booking_enabled) {
                                 <?php endif; ?>
                                 
                                 <button type="button" class="sp-btn sp-btn-primary sp-btn-block sp-btn-lg" id="sp-show-excuse-modal-btn">
-                                    <?php printf(__('تقديم الاعتذار (-%d نقطة)', 'saint-porphyrius'), $excuse_cost['cost']); ?>
+                                    <?php if ($excuse_cost['cost'] > 0) { printf(__('تقديم الاعتذار (-%d نقطة)', 'saint-porphyrius'), $excuse_cost['cost']); } else { esc_html_e('تقديم الاعتذار', 'saint-porphyrius'); } ?>
                                 </button>
                             </form>
                             

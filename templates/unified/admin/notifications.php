@@ -515,7 +515,7 @@ if ($current_tab === 'log') {
                     </div>
                 </div>
                 <div style="text-align: left;">
-                    <?php if ($sub->points_awarded): ?>
+                    <?php if (get_user_meta((int) $sub->user_id, 'sp_push_bonus_awarded', true)): ?>
                     <span style="font-size: 0.7rem; background: #D1FAE5; color: #065F46; padding: 2px 6px; border-radius: 4px;">⭐ نقاط</span>
                     <?php endif; ?>
                     <span style="font-size: 0.7rem; background: <?php echo $sub->is_active ? '#D1FAE5' : '#FEE2E2'; ?>; color: <?php echo $sub->is_active ? '#065F46' : '#991B1B'; ?>; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-top: 2px;">

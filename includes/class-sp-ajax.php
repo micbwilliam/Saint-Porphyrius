@@ -2225,9 +2225,9 @@ class SP_Ajax {
         // Not sanitize_text_field(): an endpoint is a URL with a long opaque token,
         // and the keys are base64url. Both are validated strictly by SP_WebPush.
         $subscription = array(
-            'endpoint' => esc_url_raw(trim(wp_unslash($_POST['endpoint'] ?? '')), array('https')),
-            'p256dh'   => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', (string) wp_unslash($_POST['p256dh'] ?? '')),
-            'auth'     => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', (string) wp_unslash($_POST['auth'] ?? '')),
+            'endpoint' => esc_url_raw(trim(isset($_POST['endpoint']) && is_string($_POST['endpoint']) ? wp_unslash($_POST['endpoint']) : ''), array('https')),
+            'p256dh'   => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', isset($_POST['p256dh']) && is_string($_POST['p256dh']) ? wp_unslash($_POST['p256dh']) : ''),
+            'auth'     => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', isset($_POST['auth']) && is_string($_POST['auth']) ? wp_unslash($_POST['auth']) : ''),
         );
         $device_type = sanitize_key($_POST['device_type'] ?? 'web');
         $browser = sanitize_text_field(wp_unslash($_POST['browser'] ?? ''));
@@ -2267,7 +2267,7 @@ class SP_Ajax {
             wp_send_json_error(array('message' => 'يجب تسجيل الدخول'));
         }
 
-        $endpoint = esc_url_raw(trim(wp_unslash($_POST['endpoint'] ?? '')), array('https'));
+        $endpoint = esc_url_raw(trim(isset($_POST['endpoint']) && is_string($_POST['endpoint']) ? wp_unslash($_POST['endpoint']) : ''), array('https'));
         if (empty($endpoint)) {
             wp_send_json_error(array('message' => 'بيانات الاشتراك ناقصة'));
         }

@@ -143,7 +143,7 @@ class SP_Excuses {
         $points_handler = SP_Points::get_instance();
         $balance = $points_handler->get_balance($user_id);
         
-        if ($balance < $cost_info['cost']) {
+        if ($cost_info['cost'] > 0 && $balance < $cost_info['cost']) {
             return array(
                 'success' => false,
                 'message' => sprintf(

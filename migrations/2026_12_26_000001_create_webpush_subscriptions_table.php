@@ -41,6 +41,10 @@ class SP_Migration_Create_Webpush_Subscriptions_Table {
                 KEY user_active (user_id, is_active),
                 KEY active_id (is_active, id)
             ) $charset_collate ENGINE=InnoDB");
+
+            if (!$wpdb->get_var("SHOW TABLES LIKE '$table'")) {
+                throw new Exception('Could not create ' . $table . ': ' . $wpdb->last_error);
+            }
         }
 
         // The bonus for turning notifications on is now 100 points. Done once, here,

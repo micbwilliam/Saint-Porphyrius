@@ -400,7 +400,7 @@ class SP_WebPush {
             return new WP_Error('bad_key', 'Subscription key is not a valid P-256 point');
         }
 
-        $shared = openssl_pkey_derive($ua_key, $as_key, 32);
+        $shared = openssl_pkey_derive($ua_key, $as_key);
         if ($shared === false || strlen($shared) !== 32) {
             return new WP_Error('ecdh_failed', 'Key agreement failed');
         }
@@ -509,7 +509,12 @@ class SP_WebPush {
 
             $body = self::encrypt($payload, $sub['p256dh'], $sub['auth']);
             if (is_wp_error($body)) {
-                $results[$id] = array('status' => 410, 'error' => $body->get_error_message());
+                // Only a bad subscription key means the device is gone; anything else is
+                // a problem on this server and must not switch the subscription off.
+                $results[$id] = array(
+                    'status' => $body->get_error_code() === 'bad_key' ? 410 : 0,
+                    'error'  => $body->get_error_message(),
+                );
                 continue;
             }
 
@@ -590,6 +595,12 @@ class SP_WebPush {
                 curl_multi_select($mh, 1.0);
             }
         } while ($running && $status === CURLM_OK);
+
+        // Without draining the message queue, curl_error() stays empty for
+        // connection-level failures (DNS, TLS, refused, timeout).
+        while (curl_multi_info_read($mh)) {
+            // nothing to do: reading is what fills in each handle's error
+        }
 
         foreach ($handles as $id => $ch) {
             $code  = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

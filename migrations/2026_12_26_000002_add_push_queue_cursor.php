@@ -36,6 +36,10 @@ class SP_Migration_Add_Push_Queue_Cursor {
             $exists = $wpdb->get_results("SHOW COLUMNS FROM $table LIKE '$name'");
             if (empty($exists)) {
                 $wpdb->query("ALTER TABLE $table ADD COLUMN $name $definition");
+                $error = $wpdb->last_error;
+                if (!$wpdb->get_results("SHOW COLUMNS FROM $table LIKE '$name'")) {
+                    throw new Exception('Could not add ' . $name . ' to ' . $table . ': ' . $error);
+                }
             }
         }
     }

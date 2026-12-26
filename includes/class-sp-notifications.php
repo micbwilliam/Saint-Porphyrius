@@ -53,6 +53,17 @@ class SP_Notifications {
 
         // Auto-trigger hooks
         $this->init_auto_triggers();
+
+        // A removed member must stop receiving notifications on their devices.
+        add_action('deleted_user', array($this, 'forget_user_subscriptions'));
+    }
+
+    /**
+     * Delete every push subscription of a user that was just deleted.
+     */
+    public function forget_user_subscriptions($user_id) {
+        global $wpdb;
+        $wpdb->delete($this->subscribers_table, array('user_id' => (int) $user_id), array('%d'));
     }
 
     /**
@@ -718,28 +729,17 @@ class SP_Notifications {
                 'trigger_type' => sanitize_text_field($trigger_type),
                 'status'       => 'pending',
                 'created_at'   => current_time('mysql'),
+                // A send that ran out of time inline continues from where it stopped.
+                // Written in the same INSERT: a job must never be claimable with cursor 0
+                // after part of it has already gone out.
+                'cursor_id'    => isset($resume['cursor_id']) ? (int) $resume['cursor_id'] : 0,
+                'sent_count'   => isset($resume['sent_count']) ? (int) $resume['sent_count'] : 0,
+                'fail_count'   => isset($resume['fail_count']) ? (int) $resume['fail_count'] : 0,
             ),
-            array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')
+            array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d')
         );
 
-        $job_id = (int) $wpdb->insert_id;
-
-        // A send that ran out of time inline continues from where it stopped.
-        if ($job_id && !empty($resume)) {
-            $wpdb->update(
-                $this->queue_table,
-                array(
-                    'cursor_id'  => isset($resume['cursor_id']) ? (int) $resume['cursor_id'] : 0,
-                    'sent_count' => isset($resume['sent_count']) ? (int) $resume['sent_count'] : 0,
-                    'fail_count' => isset($resume['fail_count']) ? (int) $resume['fail_count'] : 0,
-                ),
-                array('id' => $job_id),
-                array('%d', '%d', '%d'),
-                array('%d')
-            );
-        }
-
-        return $job_id;
+        return (int) $wpdb->insert_id;
     }
 
     /**
@@ -808,6 +808,16 @@ class SP_Notifications {
 
             if (!$claimed) {
                 continue; // another worker took it
+            }
+
+            // Read the row again now that it is ours: another worker may have sent part
+            // of it and handed it back since the list above was loaded.
+            $fresh = $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM {$this->queue_table} WHERE id = %d",
+                $job->id
+            ));
+            if ($fresh) {
+                $job = $fresh;
             }
 
             if ($this->process_queue_job($job, $deadline) === 'sent') {
