@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.11.3] - 2026-12-26
+
+### Fixed
+
+- **The "your gift is waiting" notification would have gone out at 2 a.m.** The site clock is UTC, so a gift opens at midnight UTC and the announcement followed immediately. The gift still opens then, but the notification now waits until 9:00 Egypt time (and is never sent after 22:00).
+- The notifications system check could report "the site is not on HTTPS" when run outside a browser request; it now looks at the site address.
+
 ## [6.11.2] - 2026-12-26
 
 ### Fixed

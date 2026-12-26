@@ -339,6 +339,20 @@ class SP_Seasonal {
     }
 
     /**
+     * Announcements go out between 09:00 and 22:00 in the congregation's timezone.
+     */
+    private function is_announcement_hour() {
+        $zone = apply_filters('sp_seasonal_announce_timezone', 'Africa/Cairo');
+        try {
+            $now = new DateTime('now', new DateTimeZone($zone));
+        } catch (Exception $e) {
+            return true;
+        }
+        $hour = (int) $now->format('G');
+        return $hour >= 9 && $hour < 22;
+    }
+
+    /**
      * Tell everyone, once, when a gift opens: an inbox notice and a push.
      */
     public function maybe_announce_gifts() {
@@ -346,6 +360,13 @@ class SP_Seasonal {
 
         foreach ($settings['gifts'] as $key => $gift) {
             if ($this->get_gift_state($gift) !== 'open') {
+                continue;
+            }
+
+            // A gift opens at midnight, but nobody wants a notification then. The
+            // announcement waits for the morning (Egypt time by default, whatever the
+            // site clock is set to); the gift itself is claimable from midnight.
+            if (!$this->is_announcement_hour()) {
                 continue;
             }
 

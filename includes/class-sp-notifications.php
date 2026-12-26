@@ -1827,7 +1827,7 @@ class SP_Notifications {
             'success'     => true,
             'public_key'  => $keys['public'],
             'subscribers' => $this->get_subscriber_count(true),
-            'https'       => is_ssl(),
+            'https'       => is_ssl() || strpos(home_url('/'), 'https://') === 0,
             'message'     => __('الإشعارات الأصلية جاهزة ✅', 'saint-porphyrius'),
         );
     }
