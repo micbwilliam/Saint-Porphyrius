@@ -491,22 +491,68 @@ $upcoming = $social_handler->get_upcoming_registrations($profile_user_id, 5);
     
     // Image upload handler
     function handleImageUpload(inputEl, type) {
-        var file = inputEl.files[0];
-        if (!file) return;
-        
-        var maxSize = (type === 'profile') ? 2 * 1024 * 1024 : 5 * 1024 * 1024;
-        if (file.size > maxSize) {
-            alert(type === 'profile' ? 'حجم الصورة أكبر من 2 ميجابايت' : 'حجم الصورة أكبر من 5 ميجابايت');
+        var picked = inputEl.files[0];
+        if (!picked) return;
+        // Let the same picture be chosen again later.
+        try { inputEl.value = ''; } catch (e) {}
+
+        $('#sp-upload-overlay').show();
+
+        // A photo straight from a phone camera is 5-12 MB, far over the limit, and
+        // was simply refused. Shrink it here first: nobody needs a 4000px cover.
+        shrinkImage(picked, type === 'profile' ? 900 : 1800, function(file) {
+            var maxSize = (type === 'profile') ? 2 * 1024 * 1024 : 5 * 1024 * 1024;
+            if (file.size > maxSize) {
+                $('#sp-upload-overlay').hide();
+                alert(type === 'profile' ? 'حجم الصورة أكبر من 2 ميجابايت' : 'حجم الصورة أكبر من 5 ميجابايت');
+                return;
+            }
+            sendImage(file, type);
+        });
+    }
+
+    // Draw the picture onto a canvas no bigger than maxSide and hand back a JPEG.
+    // Anything that goes wrong falls back to the original file.
+    function shrinkImage(file, maxSide, done) {
+        if (!window.FileReader || !document.createElement('canvas').getContext || !/^image\/(jpeg|png|webp)$/.test(file.type)) {
+            done(file);
             return;
         }
-        
+        var url = (window.URL || window.webkitURL).createObjectURL(file);
+        var img = new Image();
+        img.onload = function() {
+            try {
+                var scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+                if (scale === 1 && file.size < 900 * 1024) { (window.URL || window.webkitURL).revokeObjectURL(url); done(file); return; }
+                var canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+                canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+                var c = canvas.getContext('2d');
+                c.fillStyle = '#ffffff';
+                c.fillRect(0, 0, canvas.width, canvas.height);
+                c.drawImage(img, 0, 0, canvas.width, canvas.height);
+                (window.URL || window.webkitURL).revokeObjectURL(url);
+                if (!canvas.toBlob) { done(file); return; }
+                canvas.toBlob(function(blob) {
+                    if (!blob || blob.size >= file.size) { done(file); return; }
+                    var out;
+                    try { out = new File([blob], 'photo.jpg', { type: 'image/jpeg' }); } catch (e) { out = blob; }
+                    done(out);
+                }, 'image/jpeg', 0.86);
+            } catch (e) {
+                done(file);
+            }
+        };
+        img.onerror = function() { (window.URL || window.webkitURL).revokeObjectURL(url); done(file); };
+        img.src = url;
+    }
+
+    function sendImage(file, type) {
         var formData = new FormData();
         formData.append('action', 'sp_social_upload_image');
         formData.append('nonce', spApp.nonce);
         formData.append('image_type', type);
-        formData.append('image', file);
-        
-        $('#sp-upload-overlay').show();
+        formData.append('image', file, file.name || 'photo.jpg');
         
         $.ajax({
             url: spApp.ajaxUrl,
@@ -566,7 +612,9 @@ $upcoming = $social_handler->get_upcoming_registrations($profile_user_id, 5);
 
     // Cover: read its current background-image so it stays correct after uploads
     $('#sp-social-cover').on('click', function(e) {
-        if ($(e.target).closest('.sp-social-cover-edit').length) return; // editing, not viewing
+        // Editing, not viewing: the camera button, or the hidden file input it triggers
+        // (that click bubbles up here too, and used to open the viewer over the picker).
+        if ($(e.target).closest('.sp-social-cover-edit, input[type="file"]').length) return;
         var bg = this.style.backgroundImage;
         var match = bg && bg.match(/url\(["']?(.*?)["']?\)/);
         if (match && match[1]) openLightbox(match[1]);
@@ -574,7 +622,7 @@ $upcoming = $social_handler->get_upcoming_registrations($profile_user_id, 5);
 
     // Avatar: only enlarge when a real photo is present (not the letter fallback)
     $('#sp-social-avatar').on('click', function(e) {
-        if ($(e.target).closest('.sp-social-avatar-edit').length) return; // editing, not viewing
+        if ($(e.target).closest('.sp-social-avatar-edit, input[type="file"]').length) return; // editing, not viewing
         var img = this.querySelector('img');
         if (img && img.src) openLightbox(img.src);
     });

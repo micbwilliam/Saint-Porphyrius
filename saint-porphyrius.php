@@ -3,7 +3,7 @@
  * Plugin Name: Saint Porphyrius
  * Plugin URI: https://saintporphyrius.org
  * Description: A mobile-first church community app with Arabic interface
- * Version: 6.13.0
+ * Version: 6.14.0
  * Author: Michael B. William
  * Author URI: https://michaelbwilliam.com/
  * Text Domain: saint-porphyrius
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('SP_PLUGIN_VERSION', '6.13.0');
+define('SP_PLUGIN_VERSION', '6.14.0');
 define('SP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('SP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -111,6 +111,8 @@ class Saint_Porphyrius {
         require_once SP_PLUGIN_DIR . 'includes/class-sp-notifications.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-seasonal.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-user-cleanup.php';
+        require_once SP_PLUGIN_DIR . 'includes/class-sp-gender.php';
+        SP_Gender::init();
         require_once SP_PLUGIN_DIR . 'includes/class-sp-event-series.php';
         SP_Event_Series::get_instance(); // hooks its cron
         SP_User_Cleanup::init();
@@ -394,7 +396,7 @@ class Saint_Porphyrius {
      */
     public function maybe_flush_rewrite_rules() {
         // Version this to force flush when new routes are added
-        $flush_version = 'v6.11.0_seasonal';
+        $flush_version = 'v6.14.0_service_instructions';
         if (get_option('sp_flush_rewrite_rules') !== $flush_version) {
             flush_rewrite_rules();
             update_option('sp_flush_rewrite_rules', $flush_version);
@@ -526,6 +528,7 @@ class Saint_Porphyrius {
         add_rewrite_rule('^app/admin/qr-scanner/?$', 'index.php?sp_app=admin/qr-scanner', 'top');
         add_rewrite_rule('^app/admin/gamification/?$', 'index.php?sp_app=admin/gamification', 'top');
         add_rewrite_rule('^app/admin/seasonal/?$', 'index.php?sp_app=admin/seasonal', 'top');
+        add_rewrite_rule('^app/admin/service-instructions/?$', 'index.php?sp_app=admin/service-instructions', 'top');
         add_rewrite_rule('^app/admin/point-sharing/?$', 'index.php?sp_app=admin/point-sharing', 'top');
         add_rewrite_rule('^app/admin/quizzes/?$', 'index.php?sp_app=admin/quizzes', 'top');
         add_rewrite_rule('^app/admin/notifications/?$', 'index.php?sp_app=admin/notifications', 'top');
@@ -602,7 +605,8 @@ class Saint_Porphyrius {
                 exit;
             }
 
-            ob_end_flush();
+            // "ابن/بنت" becomes the right word for the member looking at the page.
+            echo SP_Gender::filter_app_page((string) ob_get_clean()); // phpcs:ignore WordPress.Security.EscapeOutput -- the page just rendered
             exit;
         }
     }
@@ -676,7 +680,7 @@ class Saint_Porphyrius {
         delete_transient($key);
         nocache_headers();
         header('Content-Type: text/html; charset=' . get_bloginfo('charset'));
-        echo $html; // phpcs:ignore WordPress.Security.EscapeOutput -- our own rendered page, stored a moment ago for this user
+        echo SP_Gender::filter_app_page($html); // phpcs:ignore WordPress.Security.EscapeOutput -- our own rendered page, stored a moment ago for this user
         exit;
     }
 

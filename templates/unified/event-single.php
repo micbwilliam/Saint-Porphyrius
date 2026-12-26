@@ -28,6 +28,12 @@ if ($is_draft && !$is_admin) {
     exit;
 }
 
+// An event past its "hide after X days" is gone for members, old links included.
+if (!$is_admin && $events_handler->is_removed($event)) {
+    wp_safe_redirect(home_url('/app/events'));
+    exit;
+}
+
 $event_date = strtotime($event->event_date);
 $points_config = $events_handler->get_event_points($event);
 $has_map_url = !empty($event->location_map_url);

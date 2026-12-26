@@ -520,12 +520,91 @@ class SP_Gamification {
     /**
      * Get service instructions content
      */
+    const SERVICE_INSTRUCTIONS_OPTION = 'sp_service_instructions';
+
+    /**
+     * The instructions members read: the admin's edited version when there is one,
+     * otherwise the text the app ships with.
+     */
     public function get_service_instructions() {
-        return array(
-            'title' => 'تعليمات الخدمة والنظام',
-            'subtitle' => 'كل ما تحتاج معرفته عن نظام الحضور والنقاط',
-            'content' => $this->get_service_instructions_content(),
+        $defaults = array(
+            'title'      => 'تعليمات الخدمة والنظام',
+            'subtitle'   => 'كل ما تحتاج معرفته عن نظام الحضور والنقاط',
+            'content'    => $this->get_service_instructions_content(),
+            'updated_at' => '',
         );
+
+        $saved = get_option(self::SERVICE_INSTRUCTIONS_OPTION);
+        if (!is_array($saved) || empty($saved['content'])) {
+            return $defaults;
+        }
+
+        return array(
+            'title'      => !empty($saved['title']) ? $saved['title'] : $defaults['title'],
+            'subtitle'   => isset($saved['subtitle']) ? $saved['subtitle'] : $defaults['subtitle'],
+            'content'    => $saved['content'],
+            'updated_at' => isset($saved['updated_at']) ? $saved['updated_at'] : '',
+        );
+    }
+
+    public function has_custom_service_instructions() {
+        $saved = get_option(self::SERVICE_INSTRUCTIONS_OPTION);
+        return is_array($saved) && !empty($saved['content']);
+    }
+
+    /** Save the admin's version of the instructions. */
+    public function update_service_instructions($data) {
+        $content = isset($data['content']) ? wp_kses_post((string) $data['content']) : '';
+
+        if (trim(wp_strip_all_tags($content)) === '') {
+            return new WP_Error('empty', __('النص فاضي', 'saint-porphyrius'));
+        }
+
+        $title = sanitize_text_field(isset($data['title']) ? $data['title'] : '');
+
+        update_option(self::SERVICE_INSTRUCTIONS_OPTION, array(
+            'title'      => $title !== '' ? $title : 'تعليمات الخدمة والنظام',
+            'subtitle'   => sanitize_text_field(isset($data['subtitle']) ? $data['subtitle'] : ''),
+            'content'    => $content,
+            'updated_at' => current_time('mysql'),
+            'updated_by' => get_current_user_id(),
+        ), false);
+
+        return true;
+    }
+
+    /** Back to the text the app ships with. */
+    public function reset_service_instructions() {
+        delete_option(self::SERVICE_INSTRUCTIONS_OPTION);
+    }
+
+    /** Tell every member the instructions changed: a notice in the app and a push. */
+    public function announce_service_instructions_update($note = '') {
+        // A double tap on "save" must not announce twice.
+        if (get_transient('sp_instructions_announced')) {
+            return false;
+        }
+        set_transient('sp_instructions_announced', 1, 30);
+
+        $notifications = SP_Notifications::get_instance();
+
+        $title   = __('📋 تم تحديث تعليمات الخدمة', 'saint-porphyrius');
+        $note    = sanitize_text_field((string) $note);
+        $message = $note !== '' ? $note : __('أبناء برفوريوس! تعليمات الخدمة والنظام اتحدثت. اقرأها دلوقتي علشان تبقى عارف الجديد 🙏', 'saint-porphyrius');
+        $url     = home_url('/app/service-instructions');
+
+        $notifications->create_inbox_notification(array(
+            'user_id' => 0, // everyone
+            'title'   => $title,
+            'message' => $message,
+            'icon'    => '📋',
+            'type'    => 'system',
+            'url'     => $url,
+        ));
+
+        if ($notifications->is_configured()) {
+            $notifications->queue_to_all($title, $message, $url, array(), 'service_instructions_update');
+        }
     }
     
     /**

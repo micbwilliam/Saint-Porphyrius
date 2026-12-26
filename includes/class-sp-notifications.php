@@ -492,6 +492,58 @@ class SP_Notifications {
      * @return array sent, failed, gone, transport_down, last_error
      */
     private function deliver($subs, $title, $message, $url = '', $options = array()) {
+        $empty = array('sent' => 0, 'failed' => 0, 'gone' => 0, 'transport_down' => false, 'last_error' => '');
+
+        if (empty($subs)) {
+            return $empty;
+        }
+
+        // A text that says "ابن/بنت" is sent as "ابن" to boys and "بنت" to girls:
+        // one message for many members becomes up to three, by gender.
+        if (!SP_Gender::has_phrase($title) && !SP_Gender::has_phrase($message)) {
+            return $this->deliver_same($subs, $title, $message, $url, $options);
+        }
+
+        $groups = array('male' => array(), 'female' => array(), '' => array());
+        foreach ($subs as $sub) {
+            $groups[SP_Gender::get(isset($sub->user_id) ? $sub->user_id : 0)][] = $sub;
+        }
+
+        $outcome  = $empty;
+        $all_down = true;
+        foreach ($groups as $gender => $group) {
+            if (empty($group)) {
+                continue;
+            }
+            // 'split' => a small group that fails as a whole still gets its second
+            // try: the queue only retries a chunk when every group in it was down.
+            $part = $this->deliver_same(
+                $group,
+                SP_Gender::apply_for_gender($title, $gender),
+                SP_Gender::apply_for_gender($message, $gender),
+                $url,
+                array_merge($options, array('split' => true))
+            );
+            foreach (array('sent', 'failed', 'gone') as $key) {
+                $outcome[$key] += $part[$key];
+            }
+            if (empty($part['transport_down'])) {
+                $all_down = false;
+            }
+            if (!empty($part['last_error'])) {
+                $outcome['last_error'] = $part['last_error'];
+            }
+        }
+
+        // "Try the whole chunk again later" only when nobody in it was reached;
+        // otherwise a retry would repeat the message for those who got it.
+        $outcome['transport_down'] = $all_down && !$outcome['sent'] && !$outcome['gone'];
+
+        return $outcome;
+    }
+
+    /** Send one identical message to these subscriptions. */
+    private function deliver_same($subs, $title, $message, $url = '', $options = array()) {
         global $wpdb;
 
         $outcome = array('sent' => 0, 'failed' => 0, 'gone' => 0, 'transport_down' => false, 'last_error' => '');
@@ -525,7 +577,7 @@ class SP_Notifications {
                 $retry[] = $by_id[$id];
             }
         }
-        if (!empty($retry) && count($retry) < count($subs)) {
+        if (!empty($retry) && (count($retry) < count($subs) || !empty($options['split']))) {
             usleep(400000);
             $results = SP_WebPush::send_many($retry, $payload, $send_options) + $results;
         }

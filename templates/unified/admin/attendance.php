@@ -45,6 +45,8 @@ $events = $events_handler->get_all(array(
     'limit' => 100,
     'orderby' => 'event_date',
     'order' => 'DESC',
+    // Attendance still has to be recorded for an event that has left the members' lists.
+    'include_removed' => true,
 ));
 
 // Get event details and members if event is selected

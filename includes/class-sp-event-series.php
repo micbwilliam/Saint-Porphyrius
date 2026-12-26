@@ -388,6 +388,11 @@ class SP_Event_Series {
         $event_id = (int) $result['id'];
         $wpdb->update($this->events_table, array('series_id' => (int) $series->id), array('id' => $event_id), array('%d'), array('%d'));
 
+        // Each copy leaves the app the same number of days after its own date.
+        if (isset($template->auto_remove_days) && $template->auto_remove_days !== null) {
+            SP_Events::get_instance()->set_auto_remove($event_id, (int) $template->auto_remove_days);
+        }
+
         if ($series->copy_buses && !empty($template->bus_booking_enabled) && class_exists('SP_Bus')) {
             $bus = SP_Bus::get_instance();
             foreach ((array) $bus->get_event_buses($template->id) as $row) {

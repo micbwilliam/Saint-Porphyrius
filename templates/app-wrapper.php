@@ -13,7 +13,7 @@ $sp_page = $sp_page ? $sp_page : 'home';
 
 // Handle auth redirects before any output
 $protected_routes = array('dashboard', 'profile', 'events', 'event-single', 'points', 'leaderboard', 'saint-story', 'service-instructions', 'community', 'share-points', 'quizzes', 'notifications', 'social-profile', 'appeals', 'lesson-prep', 'lesson-prep-prepare', 'lesson-prep-quiz', 'lesson-prep-view');
-$admin_routes = array('admin', 'admin/dashboard', 'admin/pending', 'admin/members', 'admin/events', 'admin/event-types', 'admin/bus-bookings', 'admin/bus-templates', 'admin/attendance', 'admin/excuses', 'admin/points', 'admin/forbidden', 'admin/qr-scanner', 'admin/gamification', 'admin/seasonal', 'admin/point-sharing', 'admin/quizzes', 'admin/notifications', 'admin/social-profiles', 'admin/appeals', 'admin/profile-edits', 'admin/birthdays', 'admin/birthday-gifts', 'admin/custom-texts', 'admin/lesson-prep', 'admin/lesson-prep-create', 'admin/lesson-prep-edit', 'admin/lesson-prep-review', 'admin/lesson-prep-review-detail', 'admin/lesson-prep-settings');
+$admin_routes = array('admin', 'admin/dashboard', 'admin/pending', 'admin/members', 'admin/events', 'admin/event-types', 'admin/bus-bookings', 'admin/bus-templates', 'admin/attendance', 'admin/excuses', 'admin/points', 'admin/forbidden', 'admin/qr-scanner', 'admin/gamification', 'admin/seasonal', 'admin/service-instructions', 'admin/point-sharing', 'admin/quizzes', 'admin/notifications', 'admin/social-profiles', 'admin/appeals', 'admin/profile-edits', 'admin/birthdays', 'admin/birthday-gifts', 'admin/custom-texts', 'admin/lesson-prep', 'admin/lesson-prep-create', 'admin/lesson-prep-edit', 'admin/lesson-prep-review', 'admin/lesson-prep-review-detail', 'admin/lesson-prep-settings');
 $guest_routes = array('home', 'login', 'register');
 $blocked_page = 'blocked'; // Page to show for blocked users
 
@@ -145,6 +145,9 @@ if (is_user_logged_in() && in_array($sp_page, $protected_routes, true) && !curre
                 break;
             case 'admin/qr-scanner':
                 include SP_PLUGIN_DIR . 'templates/unified/admin/qr-scanner.php';
+                break;
+            case 'admin/service-instructions':
+                include SP_PLUGIN_DIR . 'templates/unified/admin/service-instructions.php';
                 break;
             case 'admin/seasonal':
                 include SP_PLUGIN_DIR . 'templates/unified/admin/seasonal.php';
@@ -283,6 +286,7 @@ function sp_get_page_title($page) {
         'admin/notifications' => __('الإشعارات', 'saint-porphyrius'),
         'admin/pwa-settings' => __('إعدادات التطبيق', 'saint-porphyrius'),
         'admin/seasonal' => __('الأعياد والهدايا', 'saint-porphyrius'),
+        'admin/service-instructions' => __('تعليمات الخدمة', 'saint-porphyrius'),
         'admin/social-profiles' => __('الملفات الاجتماعية', 'saint-porphyrius'),
         'admin/point-sharing' => __('إعدادات مشاركة النقاط', 'saint-porphyrius'),
         'social-profile' => __('الملف الاجتماعي', 'saint-porphyrius'),

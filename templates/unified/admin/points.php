@@ -57,6 +57,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['sp_points_action'])) 
                     'icon'    => sanitize_text_field(wp_unslash($_POST['bulk_icon'] ?? '')),
                     'notify'  => !empty($_POST['bulk_notify']),
                     'token'   => sanitize_key($_POST['sp_form_token'] ?? ''),
+                    'user_ids' => (isset($_POST['bulk_target']) && $_POST['bulk_target'] === 'selected')
+                        ? array_map('absint', (array) ($_POST['bulk_users'] ?? array()))
+                        : null,
                 )
             );
 
@@ -276,9 +279,9 @@ $form_token = wp_generate_uuid4();
         <!-- Points for everyone -->
         <?php $bulk_member_count = count($points_handler->get_bulk_member_ids()); ?>
         <div class="sp-admin-card" id="sp-bulk-points">
-            <h3>👥 <?php _e('نقاط للجميع', 'saint-porphyrius'); ?></h3>
+            <h3>👥 <?php _e('نقاط للجميع أو لأعضاء محددين', 'saint-porphyrius'); ?></h3>
             <p style="margin: 0 0 12px; font-size: 0.85rem; color: var(--sp-text-secondary);">
-                <?php printf(esc_html__('أضف أو اخصم نقاط من كل الأعضاء (%d عضو) مرة واحدة، مع إشعار بالنص اللي تختاره.', 'saint-porphyrius'), $bulk_member_count); ?>
+                <?php printf(esc_html__('أضف أو اخصم نقاط من كل الأعضاء (%d عضو) أو من أعضاء تختارهم، مرة واحدة، مع إشعار بالنص اللي تختاره.', 'saint-porphyrius'), $bulk_member_count); ?>
             </p>
             <form method="post" class="sp-admin-form" id="sp-bulk-points-form" data-members="<?php echo esc_attr($bulk_member_count); ?>">
                 <?php wp_nonce_field('sp_points_action'); ?>
@@ -294,6 +297,51 @@ $form_token = wp_generate_uuid4();
                         <input type="radio" name="bulk_mode" value="deduct">
                         <span class="sp-bulk-mode-btn sp-bulk-mode-deduct">➖ <?php _e('خصم', 'saint-porphyrius'); ?></span>
                     </label>
+                </div>
+
+                <div class="sp-form-group">
+                    <label class="sp-form-label"><?php _e('لمين؟', 'saint-porphyrius'); ?></label>
+                    <div class="sp-bulk-mode">
+                        <label class="sp-bulk-mode-option">
+                            <input type="radio" name="bulk_target" value="all" checked>
+                            <span class="sp-bulk-mode-btn sp-bulk-target-btn">👥 <?php printf(esc_html__('كل الأعضاء (%d)', 'saint-porphyrius'), $bulk_member_count); ?></span>
+                        </label>
+                        <label class="sp-bulk-mode-option">
+                            <input type="radio" name="bulk_target" value="selected">
+                            <span class="sp-bulk-mode-btn sp-bulk-target-btn">☑️ <?php _e('أعضاء محددين', 'saint-porphyrius'); ?></span>
+                        </label>
+                    </div>
+
+                    <div id="sp-bulk-users" style="display:none;">
+                        <input type="search" id="sp-bulk-search" class="sp-form-input" placeholder="<?php esc_attr_e('ابحث بالاسم...', 'saint-porphyrius'); ?>" autocomplete="off" style="margin-bottom: 8px;">
+                        <div class="sp-bulk-users-tools">
+                            <button type="button" class="sp-btn sp-btn-sm sp-btn-outline" id="sp-bulk-select-all"><?php _e('اختيار الظاهرين', 'saint-porphyrius'); ?></button>
+                            <button type="button" class="sp-btn sp-btn-sm sp-btn-outline" id="sp-bulk-select-none"><?php _e('إلغاء الكل', 'saint-porphyrius'); ?></button>
+                            <span id="sp-bulk-count" class="sp-bulk-count">0</span>
+                        </div>
+                        <div class="sp-bulk-users-list">
+                            <?php
+                            $bulk_ids = $points_handler->get_bulk_member_ids();
+                            $bulk_rows = array();
+                            foreach ($bulk_ids as $bulk_uid) {
+                                $bulk_u = get_userdata($bulk_uid);
+                                if (!$bulk_u) { continue; }
+                                $bulk_name = get_user_meta($bulk_uid, 'sp_name_ar', true);
+                                if (!$bulk_name) {
+                                    $bulk_name = trim($bulk_u->first_name . ' ' . get_user_meta($bulk_uid, 'sp_middle_name', true)) ?: $bulk_u->display_name;
+                                }
+                                $bulk_rows[] = array('id' => $bulk_uid, 'name' => $bulk_name, 'alt' => trim($bulk_u->first_name . ' ' . $bulk_u->last_name . ' ' . $bulk_u->display_name), 'balance' => $points_handler->get_balance($bulk_uid));
+                            }
+                            usort($bulk_rows, function ($a, $b) { return strcmp($a['name'], $b['name']); });
+                            foreach ($bulk_rows as $bulk_row): ?>
+                                <label class="sp-bulk-user" data-name="<?php echo esc_attr(mb_strtolower($bulk_row['name'] . ' ' . $bulk_row['alt'])); ?>">
+                                    <input type="checkbox" name="bulk_users[]" value="<?php echo esc_attr($bulk_row['id']); ?>">
+                                    <span class="sp-bulk-user-name"><?php echo esc_html($bulk_row['name']); ?></span>
+                                    <span class="sp-bulk-user-balance"><?php echo esc_html($bulk_row['balance']); ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="sp-form-group">
@@ -325,11 +373,11 @@ $form_token = wp_generate_uuid4();
 
                 <label class="sp-bulk-notify">
                     <input type="checkbox" name="bulk_notify" value="1" checked>
-                    <span>🔔 <?php _e('أرسل إشعار لكل الأعضاء', 'saint-porphyrius'); ?></span>
+                    <span>🔔 <?php _e('أرسل إشعار للأعضاء', 'saint-porphyrius'); ?></span>
                 </label>
 
                 <button type="submit" class="sp-btn sp-btn-primary sp-btn-block" id="sp-bulk-points-submit">
-                    <?php _e('تنفيذ على كل الأعضاء', 'saint-porphyrius'); ?>
+                    <?php _e('تنفيذ', 'saint-porphyrius'); ?>
                 </button>
             </form>
         </div>
@@ -344,6 +392,15 @@ $form_token = wp_generate_uuid4();
         .sp-bulk-icon-option span { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; font-size: 1.4rem; border-radius: 12px; border: 2px solid var(--sp-border, #E5E7EB); background: #fff; cursor: pointer; }
         .sp-bulk-icon-option input:checked + span { border-color: var(--sp-primary, #D4A12A); background: var(--sp-primary-50, #FEF7E0); transform: scale(1.08); }
         .sp-bulk-mode-option input:focus-visible + span, .sp-bulk-icon-option input:focus-visible + span { outline: 2px solid var(--sp-primary, #D4A12A); outline-offset: 2px; }
+        .sp-bulk-mode-option input:checked + .sp-bulk-target-btn { border-color: var(--sp-primary, #D4A12A); background: var(--sp-primary-50, #FEF7E0); }
+        .sp-bulk-users-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+        .sp-bulk-count { margin-inline-start: auto; font-weight: 700; background: var(--sp-primary, #D4A12A); color: #fff; border-radius: 999px; padding: 2px 12px; }
+        .sp-bulk-users-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--sp-border, #E5E7EB); border-radius: 12px; background: #fff; }
+        .sp-bulk-user { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--sp-border, #F3F4F6); cursor: pointer; }
+        .sp-bulk-user:last-child { border-bottom: 0; }
+        .sp-bulk-user input { width: 20px; height: 20px; flex: none; }
+        .sp-bulk-user-name { flex: 1; font-weight: 600; }
+        .sp-bulk-user-balance { font-size: 0.85rem; color: var(--sp-text-secondary, #6B7280); direction: ltr; }
         .sp-bulk-notify { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; font-weight: 600; cursor: pointer; }
         .sp-bulk-notify input { width: 20px; height: 20px; }
         </style>
@@ -352,11 +409,40 @@ $form_token = wp_generate_uuid4();
             var form = document.getElementById('sp-bulk-points-form');
             if (!form) return;
             var sent = false;
+            var usersBox = document.getElementById('sp-bulk-users');
+            var search = document.getElementById('sp-bulk-search');
+            var counter = document.getElementById('sp-bulk-count');
+            var rows = Array.prototype.slice.call(form.querySelectorAll('.sp-bulk-user'));
+            function targetIsSelected() {
+                var t = form.querySelector('input[name="bulk_target"]:checked');
+                return t && t.value === 'selected';
+            }
+            function count() { counter.textContent = form.querySelectorAll('input[name="bulk_users[]"]:checked').length; }
+            Array.prototype.forEach.call(form.querySelectorAll('input[name="bulk_target"]'), function (r) {
+                r.addEventListener('change', function () { usersBox.style.display = targetIsSelected() ? '' : 'none'; });
+            });
+            search.addEventListener('input', function () {
+                var q = search.value.trim().toLowerCase();
+                rows.forEach(function (row) { row.style.display = (!q || row.getAttribute('data-name').indexOf(q) !== -1) ? '' : 'none'; });
+            });
+            document.getElementById('sp-bulk-select-all').addEventListener('click', function () {
+                rows.forEach(function (row) { if (row.style.display !== 'none') row.querySelector('input').checked = true; });
+                count();
+            });
+            document.getElementById('sp-bulk-select-none').addEventListener('click', function () {
+                rows.forEach(function (row) { row.querySelector('input').checked = false; });
+                count();
+            });
+            form.addEventListener('change', function (e) { if (e.target && e.target.name === 'bulk_users[]') count(); });
             form.addEventListener('submit', function (e) {
                 if (sent) { e.preventDefault(); return; }
                 var deduct = form.querySelector('input[name="bulk_mode"]:checked').value === 'deduct';
                 var points = parseInt(form.querySelector('input[name="points"]').value, 10) || 0;
                 var members = form.getAttribute('data-members');
+                if (targetIsSelected()) {
+                    members = form.querySelectorAll('input[name="bulk_users[]"]:checked').length;
+                    if (!members) { e.preventDefault(); window.alert('اختر عضو واحد على الأقل'); return; }
+                }
                 var text = deduct
                     ? 'سيتم خصم ' + points + ' نقطة من ' + members + ' عضو. الرصيد ممكن ينزل تحت الصفر. متأكد؟'
                     : 'سيتم إضافة ' + points + ' نقطة لـ ' + members + ' عضو. متأكد؟';

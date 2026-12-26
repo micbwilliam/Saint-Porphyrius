@@ -538,6 +538,8 @@ class SP_Points {
             'icon'    => '',
             'notify'  => true,
             'token'   => '',
+            // null = every member; an array = only these members.
+            'user_ids' => null,
         ));
 
         if ($points === 0 || abs($points) > self::BULK_MAX_POINTS) {
@@ -550,7 +552,15 @@ class SP_Points {
         }
 
         $member_ids = $this->get_bulk_member_ids();
-        if (empty($member_ids)) {
+        $selected   = is_array($args['user_ids']);
+
+        if ($selected) {
+            // Only real members can be picked: an id that is not one is dropped.
+            $member_ids = array_values(array_intersect($member_ids, array_map('intval', $args['user_ids'])));
+            if (empty($member_ids)) {
+                return new WP_Error('no_members', __('اختر عضو واحد على الأقل', 'saint-porphyrius'));
+            }
+        } elseif (empty($member_ids)) {
             return new WP_Error('no_members', __('لا يوجد أعضاء', 'saint-porphyrius'));
         }
 
@@ -561,16 +571,28 @@ class SP_Points {
 
         $title = sanitize_text_field($args['title']);
         if ($title === '') {
-            $title = $adding
-                ? sprintf(__('+%d نقطة هدية للجميع', 'saint-porphyrius'), $abs)
-                : sprintf(__('خصم %d نقطة من الجميع', 'saint-porphyrius'), $abs);
+            if ($selected) {
+                $title = $adding
+                    ? sprintf(__('+%d نقطة هدية', 'saint-porphyrius'), $abs)
+                    : sprintf(__('خصم %d نقطة', 'saint-porphyrius'), $abs);
+            } else {
+                $title = $adding
+                    ? sprintf(__('+%d نقطة هدية للجميع', 'saint-porphyrius'), $abs)
+                    : sprintf(__('خصم %d نقطة من الجميع', 'saint-porphyrius'), $abs);
+            }
         }
 
         $message = sanitize_textarea_field($args['message']);
         if ($message === '') {
-            $message = $adding
-                ? sprintf(__('أبناء برفوريوس! تم إضافة %d نقطة لرصيد كل واحد فيكم 🎉', 'saint-porphyrius'), $abs)
-                : sprintf(__('أبناء برفوريوس! تم خصم %d نقطة من رصيد كل واحد فيكم.', 'saint-porphyrius'), $abs);
+            if ($selected) {
+                $message = $adding
+                    ? sprintf(__('ابن/بنت برفوريوس! تم إضافة %d نقطة لرصيدك 🎉', 'saint-porphyrius'), $abs)
+                    : sprintf(__('ابن/بنت برفوريوس! تم خصم %d نقطة من رصيدك.', 'saint-porphyrius'), $abs);
+            } else {
+                $message = $adding
+                    ? sprintf(__('أبناء برفوريوس! تم إضافة %d نقطة لرصيد كل واحد فيكم 🎉', 'saint-porphyrius'), $abs)
+                    : sprintf(__('أبناء برفوريوس! تم خصم %d نقطة من رصيد كل واحد فيكم.', 'saint-porphyrius'), $abs);
+            }
         }
 
         // What each member sees in their points history.

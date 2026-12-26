@@ -120,7 +120,7 @@ self.addEventListener('push', (event) => {
   }
 
   const options = {
-    body: data.body || 'ابن/بنت برفوريوس! لديك إشعار جديد ⛪',
+    body: data.body || 'لديك إشعار جديد ⛪',
     icon: data.icon || DEFAULT_ICON,
     badge: data.badge || DEFAULT_BADGE,
     vibrate: [100, 50, 100],

@@ -80,6 +80,14 @@ class SP_Events {
             $where[] = "e.event_date < %s";
             $params[] = current_time('Y-m-d');
         }
+
+        // An event set to be hidden N days after its date is no longer listed for
+        // members once that day has come. It is not deleted -- attendance and points
+        // remain -- and admins go on seeing it.
+        if (empty($args['include_removed']) && !current_user_can('manage_options') && $this->has_auto_remove()) {
+            $where[] = "(e.auto_remove_days IS NULL OR DATE_ADD(e.event_date, INTERVAL e.auto_remove_days DAY) >= %s)";
+            $params[] = current_time('Y-m-d');
+        }
         
         $where_sql = implode(' AND ', $where);
         $orderby = sanitize_sql_orderby("{$args['orderby']} {$args['order']}") ?: 'event_date ASC';
@@ -129,6 +137,45 @@ class SP_Events {
     /**
      * Get upcoming events
      */
+    /** False until the migration that adds the column has run. */
+    public function has_auto_remove() {
+        global $wpdb;
+        static $has = null;
+        if ($has === null) {
+            $has = (bool) $wpdb->get_results("SHOW COLUMNS FROM {$this->table_name} LIKE 'auto_remove_days'");
+        }
+        return $has;
+    }
+
+    /**
+     * Set after how many days past its date an event stops being listed.
+     * Null or an empty string means it stays for good.
+     */
+    public function set_auto_remove($id, $days) {
+        global $wpdb;
+
+        if (!$this->has_auto_remove()) {
+            return false;
+        }
+        if ($days === null || $days === '' || (int) $days < 0) {
+            return false !== $wpdb->query($wpdb->prepare("UPDATE {$this->table_name} SET auto_remove_days = NULL WHERE id = %d", (int) $id));
+        }
+        return false !== $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->table_name} SET auto_remove_days = %d WHERE id = %d",
+            min(3650, (int) $days),
+            (int) $id
+        ));
+    }
+
+    /** Has this event's time in the app run out? */
+    public function is_removed($event) {
+        if (!$event || !isset($event->auto_remove_days) || $event->auto_remove_days === null || $event->auto_remove_days === '') {
+            return false;
+        }
+        $last_day = gmdate('Y-m-d', strtotime($event->event_date . ' 00:00:00 UTC') + (int) $event->auto_remove_days * DAY_IN_SECONDS);
+        return current_time('Y-m-d') > $last_day;
+    }
+
     public function get_upcoming($limit = 10) {
         return $this->get_all(array(
             'upcoming_only' => true,

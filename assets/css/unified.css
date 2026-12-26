@@ -4986,6 +4986,21 @@ a.sp-birthday-member-info .sp-birthday-member-text h4 {
     background: rgba(0,0,0,0.7);
 }
 
+/* The avatar row is pulled up over the bottom of the cover and is as wide as the
+   page, so it used to swallow every tap meant for the cover's camera button.
+   The row itself lets taps through; the things inside it still take them. */
+.sp-social-avatar-wrapper {
+    pointer-events: none;
+}
+.sp-social-avatar-wrapper > * {
+    pointer-events: auto;
+}
+.sp-social-cover-edit {
+    width: 44px;
+    height: 44px;
+    z-index: 6;
+}
+
 .sp-social-avatar-wrapper {
     display: flex;
     justify-content: center;

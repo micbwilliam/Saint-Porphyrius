@@ -47,6 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['sp_event_action'])) {
                 $message_type = 'error';
             } else {
                 if (!empty($result['id']) && empty($result['duplicate'])) {
+                    // Before the series: the copies it creates take this setting with them.
+                    $events_handler->set_auto_remove((int) $result['id'], isset($_POST['auto_remove_days']) ? trim((string) wp_unslash($_POST['auto_remove_days'])) : '');
                     SP_Event_Series::get_instance()->save_from_form((int) $result['id'], wp_unslash($_POST));
                 }
                 SP_Form_Guard::redirect($events_url, 'created');
@@ -57,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['sp_event_action'])) {
                 $message = $result->get_error_message();
                 $message_type = 'error';
             } else {
+                $events_handler->set_auto_remove(absint($_POST['event_id']), isset($_POST['auto_remove_days']) ? trim((string) wp_unslash($_POST['auto_remove_days'])) : '');
                 SP_Event_Series::get_instance()->save_from_form(absint($_POST['event_id']), wp_unslash($_POST));
                 SP_Form_Guard::redirect($events_url, 'updated');
             }
@@ -424,6 +427,21 @@ $status_labels = array(
             </div>
             <?php endif; ?>
             
+            <?php if ($events_handler->has_auto_remove()): ?>
+            <div class="sp-form-section" id="sp-auto-remove-section">
+                <h3 class="sp-form-section-title">🙈 <?php _e('الإخفاء التلقائي', 'saint-porphyrius'); ?></h3>
+                <div class="sp-form-group">
+                    <label class="sp-form-label"><?php _e('اخفي الفعالية من الأعضاء بعد موعدها بكام يوم؟', 'saint-porphyrius'); ?></label>
+                    <input type="number" name="auto_remove_days" class="sp-form-input" min="0" max="3650" step="1" inputmode="numeric"
+                           value="<?php echo ($edit_event && isset($edit_event->auto_remove_days) && $edit_event->auto_remove_days !== null) ? esc_attr((int) $edit_event->auto_remove_days) : ''; ?>"
+                           placeholder="<?php esc_attr_e('فاضي = تفضل ظاهرة', 'saint-porphyrius'); ?>">
+                    <small class="sp-form-hint">
+                        <?php _e('مثال: 3 = بعد موعد الفعالية بـ 3 أيام تختفي من عند الأعضاء تلقائياً. الفعالية مش بتتمسح: سجل الحضور والنقاط محفوظين، والأدمن يفضل شايفها. لو الفعالية متكررة، كل فعالية جديدة بتاخد نفس الإعداد.', 'saint-porphyrius'); ?>
+                    </small>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <?php
             $sp_series_handler = SP_Event_Series::get_instance();
             if ($sp_series_handler->is_ready()):

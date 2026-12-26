@@ -486,12 +486,20 @@ class SP_Social_Profile {
             return new WP_Error('invalid_type', __('نوع الملف غير مسموح. استخدم JPG أو PNG أو WebP', 'saint-porphyrius'));
         }
         
+        // A new name every time. The old fixed name ("sp_cover_12.jpg") meant a
+        // replaced photo had the same address as the one before it, so phones went
+        // on showing the old picture from their cache.
+        $stamp = gmdate('YmdHis') . '_' . wp_rand(100, 999);
         $upload_overrides = array(
             'test_form' => false,
-            'unique_filename_callback' => function($dir, $name, $ext) use ($user_id, $type) {
-                return "sp_{$type}_{$user_id}" . $ext;
+            'mimes'     => array('jpg|jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'),
+            'unique_filename_callback' => function($dir, $name, $ext) use ($user_id, $type, $stamp) {
+                return "sp_{$type}_{$user_id}_{$stamp}" . $ext;
             },
         );
+
+        $previous = $this->get_profile_record($user_id);
+        $previous_url = $previous ? ($type === 'profile' ? $previous->profile_image : $previous->cover_image) : '';
         
         $movefile = wp_handle_upload($file, $upload_overrides);
         
@@ -500,12 +508,17 @@ class SP_Social_Profile {
         }
         
         $url = $movefile['url'];
-        
+
         // Update in DB
         if ($type === 'profile') {
-            $this->update_images($user_id, null, $url);
+            $stored = $this->update_images($user_id, null, $url);
         } else {
-            $this->update_images($user_id, $url, null);
+            $stored = $this->update_images($user_id, $url, null);
+        }
+
+        // The old picture goes only once the record points at the new one.
+        if ($stored !== false) {
+            $this->delete_replaced_image($previous_url, $url, $user_id, $type);
         }
         
         return array(
@@ -514,6 +527,32 @@ class SP_Social_Profile {
         );
     }
     
+    /**
+     * Remove the picture a new upload replaced, if it is one of ours: a file in the
+     * uploads folder named sp_{type}_{this user}... Nothing else is ever touched.
+     */
+    private function delete_replaced_image($old_url, $new_url, $user_id, $type) {
+        if (empty($old_url) || $old_url === $new_url) {
+            return;
+        }
+
+        $uploads = wp_upload_dir();
+        if (empty($uploads['baseurl']) || strpos($old_url, $uploads['baseurl']) !== 0) {
+            return;
+        }
+
+        $relative = ltrim(substr($old_url, strlen($uploads['baseurl'])), '/');
+        $name     = basename($relative);
+        if (strpos($relative, '..') !== false || !preg_match('/^sp_' . preg_quote($type, '/') . '_' . (int) $user_id . '(_[0-9_]+)?\.(jpe?g|png|webp)$/i', $name)) {
+            return;
+        }
+
+        $path = trailingslashit($uploads['basedir']) . $relative;
+        if (is_file($path)) {
+            wp_delete_file($path);
+        }
+    }
+
     /**
      * Get upcoming event registrations for user
      */

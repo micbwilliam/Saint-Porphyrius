@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.14.0] - 2026-12-27
+
+### Added
+
+#### 👥 Points for chosen members
+
+The "points for everyone" card on the points page now asks **who**: all members, or members you tick in a searchable list (with "select the ones shown" and "clear"). Everything else is the same — add or deduct, your own title, text and icon, one notification each. Admins and unknown accounts in the selection are ignored, and nothing is sent if nobody valid is ticked.
+
+#### 👦👧 "ابن برفوريوس" / "بنت برفوريوس"
+
+Wherever the app said **ابن/بنت برفوريوس**, a boy now reads **ابن برفوريوس** and a girl **بنت برفوريوس**, by the gender on the member's profile — on every page of the app and in push notifications (each phone gets the wording of its owner). A member with no gender recorded still sees the neutral form. Admin screens are left alone so the texts you edit keep the neutral phrase.
+
+#### 🙈 Hide an event automatically
+
+The event form has a new field: **hide X days after its date**. After that the event disappears from the members' lists; it is not deleted — attendance, points and bookings stay, and admins still see and open it. Leave the field empty to keep an event visible for good. An old link or notification to a hidden event takes the member back to the events list. Appeals are not affected: a member can still appeal an absence for 30 days. Repeating events pass the setting on to each new event.
+
+#### ✏️ Editable service instructions
+
+New admin page **تعليمات الخدمة** with a simple editor (headings, bold, lists, links). Saving can send every member a notification that the instructions were updated, with an optional line of your own. "Restore the original" brings back the built-in text. The quiz questions about the instructions are still fixed in the code.
+
+### Fixed
+
+- **Cover photo could not be added or changed.** The row holding the profile picture overlapped the bottom of the cover and swallowed every tap on the cover's camera button. The button is now on top (and a little bigger).
+- **A changed cover or profile photo kept showing the old one.** Every upload used the same file name, so phones showed the cached picture. Each upload now gets a new name and the replaced file is removed.
+- **Phone photos were refused as too large.** Pictures are now shrunk on the phone before upload (cover up to 1800px, profile up to 900px), so a camera photo of 5–12 MB goes through.
+- Choosing a cover no longer opens the full-screen viewer behind the file picker.
+
 ## [6.13.0] - 2026-12-27
 
 ### Added
