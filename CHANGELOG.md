@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.12.1] - 2026-12-26
+
+### Fixed
+
+#### 👤 Deleted accounts still appeared — a nameless row on the leaderboard
+
+Deleting a member removed the account but left everything the plugin had stored about them, so a deleted member kept their rank on the leaderboard as a row with points and no name.
+
+- **The standings never rank an account that does not exist.** Every leaderboard and every rank is built from them, so deleted accounts are gone from all of those at once. Nothing is deleted to achieve this.
+- **Deleting a member now also removes their data** (points, attendance, bus seats, quiz attempts, excuses, profile, notifications), whichever way the account is deleted, so a future deletion leaves nothing behind.
+- Records left by accounts deleted *before* this version are hidden, not removed. `SP_User_Cleanup::purge_orphans()` exists to remove them, but it is not run automatically.
+
+Audit trails (the bus audit log and the lesson AI log) are kept. Points other members received from a deleted member stay theirs.
+
 ## [6.12.0] - 2026-12-26
 
 ### Added
