@@ -118,6 +118,9 @@ class SP_Seasonal {
                 'points'  => min(100000, absint(isset($in['points']) ? $in['points'] : $gift['points'])),
                 'starts'  => $starts,
                 'ends'    => $ends,
+                // The edition is fixed while a season is being edited, and only moves on
+                // when the gift is rescheduled to a window that starts after the old one ended.
+                'edition' => ($starts > $gift['ends']) ? substr($ends, 0, 4) : $this->get_edition($gift),
             );
         }
 
@@ -191,6 +194,9 @@ class SP_Seasonal {
      * cannot make a gift claimable a second time, and next year's is a new one.
      */
     private function get_edition($gift) {
+        if (!empty($gift['edition']) && preg_match('/^\d{4}$/', (string) $gift['edition'])) {
+            return (string) $gift['edition'];
+        }
         return substr($gift['ends'], 0, 4);
     }
 

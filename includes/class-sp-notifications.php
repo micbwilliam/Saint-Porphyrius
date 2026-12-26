@@ -802,7 +802,7 @@ class SP_Notifications {
                 "UPDATE {$this->queue_table}
                  SET status = 'sending', attempts = attempts + 1, claimed_at = %s
                  WHERE id = %d AND status = 'pending'",
-                current_time('mysql'),
+                current_time('mysql', true), // UTC: a clock change must not make a live job look stale
                 $job->id
             ));
 
@@ -895,7 +895,7 @@ class SP_Notifications {
                     'cursor_id'  => $cursor,
                     'sent_count' => $sent,
                     'fail_count' => $failed,
-                    'claimed_at' => current_time('mysql'),
+                    'claimed_at' => current_time('mysql', true),
                 ),
                 array('id' => $job->id),
                 array('%d', '%d', '%d', '%s'),
@@ -946,7 +946,9 @@ class SP_Notifications {
     private function recover_stuck_jobs() {
         global $wpdb;
 
-        $cutoff = date('Y-m-d H:i:s', current_time('timestamp') - 10 * MINUTE_IN_SECONDS);
+        // claimed_at is stored in UTC, created_at in site time.
+        $claimed_cutoff = gmdate('Y-m-d H:i:s', time() - 10 * MINUTE_IN_SECONDS);
+        $created_cutoff = date('Y-m-d H:i:s', current_time('timestamp') - 10 * MINUTE_IN_SECONDS);
 
         $wpdb->query($wpdb->prepare(
             "UPDATE {$this->queue_table}
@@ -955,8 +957,8 @@ class SP_Notifications {
              WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < %s) AND created_at < %s",
             self::MAX_PUSH_ATTEMPTS,
             self::MAX_PUSH_ATTEMPTS,
-            $cutoff,
-            $cutoff
+            $claimed_cutoff,
+            $created_cutoff
         ));
     }
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.11.2] - 2026-12-26
+
+### Fixed
+
+- **A gift could become claimable a second time if its end date was moved across the new year** after members had already opened it (for example shortening the New Year gift to end on 31 Dec). The gift's edition is now stored and stays fixed while a season is being edited; it only moves on when the gift is rescheduled to a window that starts after the previous one ended.
+- Queue claim times are kept in UTC, so a clock change cannot make a broadcast that is still being sent look abandoned and get picked up twice.
+
 ## [6.11.1] - 2026-12-26
 
 ### Fixed
