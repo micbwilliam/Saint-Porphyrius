@@ -72,51 +72,272 @@
 
         // Smart "back" buttons (.sp-header-back)
         //
-        // Every header back arrow has a hardcoded href pointing at the page's
-        // logical parent. That is only correct when the page was reached from
-        // that parent. Many pages are reachable from several places (a member
-        // profile from the leaderboard, dashboard or community; an event from
-        // the events list, a notification or the dashboard; a quiz from the
-        // dashboard or a notification...). In those cases the hardcoded href
-        // sends the user to a page they were never on instead of going back.
+        // Every header back arrow has an href pointing at the page's logical parent.
+        // That is only right when the page was reached from that parent, and many
+        // pages are reachable from several places. The first version of this asked
+        // the browser where we came from (document.referrer), which goes wrong in
+        // exactly the cases that matter: after a save the page is its own referrer,
+        // after a fallback jump to the parent the *child* is the referrer (so Back on
+        // the parent returned to the child, for ever), and tab/filter links stack up
+        // as if they were separate pages.
         //
-        // So: if the previous page was inside this app (and is not literally
-        // this same page), perform a real history back. Otherwise — direct
-        // entry, push-notification deep link, fresh PWA launch, refresh or a
-        // POST-to-self — fall back to the hardcoded parent href, which stays a
-        // sensible destination. This makes "back" go back everywhere while
-        // never leaving the app or getting stuck on the current page.
+        // So the app keeps its own trail of the screens visited in this tab, in
+        // sessionStorage:
+        //   - a new screen is added to the trail;
+        //   - the same screen again (a save, a tab or a filter) updates the last
+        //     entry instead of adding one;
+        //   - arriving at a screen that is already in the trail cuts the trail back
+        //     to it, so two screens can never bounce between each other.
+        // Back goes to the previous screen in the trail, using real browser history
+        // when it lines up (so scroll position is kept), and to the logical parent
+        // when there is no trail: a notification, a fresh launch, a shared link.
+        //
+        // Each page also stamps its position in the browser's history into
+        // history.state, and each trail entry remembers the position it was last seen
+        // at. Back is then an exact jump (history.go by the difference) however the
+        // phone's own back key and the arrow were mixed, never a guess that could
+        // overshoot and leave the app.
         initSmartBack: function() {
-            // Resolve the app's base path (e.g. "/app") to recognise in-app URLs.
+            const STACK_KEY = 'sp_nav_trail';
+            const FLAG_KEY = 'sp_nav_back';
+            const INDEX_KEY = 'sp_nav_index';
+            const REPLACE_KEY = 'sp_nav_replacing';
+            const MAX_TRAIL = 40;
+            // Parameters that describe a message, not a place.
+            const TRANSIENT = ['sp_flash', 'sp_notice', 'sp_notice_type', '_wpnonce', 'saved', 'updated', 'deleted', 'success', 'error', 'msg', 'message'];
+
             let appPath = '/app';
             try {
                 const base = (typeof spApp !== 'undefined' && spApp.appUrl) ? spApp.appUrl : (location.origin + '/app');
                 appPath = new URL(base, location.href).pathname.replace(/\/+$/, '') || '/app';
             } catch (e) {}
 
-            function cameFromInsideApp() {
-                const ref = document.referrer;
-                if (!ref) return false;
-                let r;
-                try { r = new URL(ref, location.href); } catch (e) { return false; }
-                if (r.origin !== location.origin) return false;        // different site
-                if (r.pathname.indexOf(appPath) !== 0) return false;   // not an /app page
-                // Same exact page (refresh / POST-to-self): href fallback is safer
-                // than re-loading the page we are already on.
-                if (r.pathname === location.pathname && r.search === location.search) return false;
-                return true;
+            let store = null;
+            try {
+                store = window.sessionStorage;
+                store.setItem('sp_nav_probe', '1');
+                store.removeItem('sp_nav_probe');
+            } catch (e) {
+                store = null;
             }
+
+            // "/app/x/?b=2&a=1&sp_notice=saved" -> "/app/x?a=1&b=2"
+            function norm(href) {
+                let u;
+                try { u = new URL(href, location.href); } catch (e) { return null; }
+                if (u.origin !== location.origin) return null;
+                let path = u.pathname.replace(/\/+$/, '');
+                if (path.indexOf(appPath) !== 0) return null;
+                if (path === appPath + '/admin/dashboard') path = appPath + '/admin';
+                const pairs = [];
+                u.searchParams.forEach(function(value, key) {
+                    if (TRANSIENT.indexOf(key) === -1) pairs.push([key, value]);
+                });
+                pairs.sort(function(a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+                const qs = pairs.map(function(p) { return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]); }).join('&');
+                return path + (qs ? '?' + qs : '');
+            }
+
+            function pathOf(key) { return key ? key.split('?')[0] : ''; }
+
+            function isRoot(key) { return key === appPath + '/dashboard'; }
+
+            // Screens that are never somewhere to go back to.
+            function isGate(key) {
+                const p = pathOf(key);
+                return p === appPath || /\/(login|register|logout|pending)$/.test(p);
+            }
+
+            function readTrail() {
+                if (!store) return [];
+                try {
+                    const t = JSON.parse(store.getItem(STACK_KEY) || '[]');
+                    return Array.isArray(t) ? t : [];
+                } catch (e) { return []; }
+            }
+
+            function writeTrail(trail) {
+                if (!store) return;
+                try { store.setItem(STACK_KEY, JSON.stringify(trail.slice(-MAX_TRAIL))); } catch (e) {}
+            }
+
+            function takeFlag() {
+                if (!store) return null;
+                try {
+                    const f = JSON.parse(store.getItem(FLAG_KEY) || 'null');
+                    store.removeItem(FLAG_KEY);
+                    return (f && f.target && (Date.now() - f.t) < 15000) ? f : null;
+                } catch (e) { return null; }
+            }
+
+            function setFlag(flag) {
+                if (!store) return;
+                try { store.setItem(FLAG_KEY, JSON.stringify(flag)); } catch (e) {}
+            }
+
+            function indexOfKey(trail, key) {
+                for (let i = trail.length - 1; i >= 0; i--) {
+                    if (trail[i].u === key) return i;
+                }
+                return -1;
+            }
+
+            function parentKey() {
+                const a = document.querySelector('.sp-header-back');
+                return a ? norm(a.getAttribute('href')) : null;
+            }
+
+            function navigationType() {
+                try {
+                    const e = performance.getEntriesByType('navigation')[0];
+                    if (e && e.type) return e.type; // navigate | reload | back_forward | prerender
+                } catch (e) {}
+                return 'navigate';
+            }
+
+            // Where this page sits in the browser's history list. A page keeps its
+            // number across refresh and back/forward (it lives in history.state); a
+            // page loaded by a normal move forward is one after the page we left.
+            function historyIndex(type) {
+                let state = null;
+                try { state = window.history.state; } catch (e) {}
+                let index;
+                if (state && typeof state.spIdx === 'number') {
+                    index = state.spIdx;
+                } else {
+                    const last = store ? parseInt(store.getItem(INDEX_KEY), 10) : NaN;
+                    const replacing = store ? store.getItem(REPLACE_KEY) === '1' : false;
+                    index = isNaN(last) ? 0 : ((replacing || type === 'reload') ? last : last + 1);
+                    try {
+                        const next = {};
+                        if (state && typeof state === 'object') {
+                            Object.keys(state).forEach(function(k) { next[k] = state[k]; });
+                        }
+                        next.spIdx = index;
+                        window.history.replaceState(next, '');
+                    } catch (e) {}
+                }
+                if (store) {
+                    try { store.removeItem(REPLACE_KEY); store.setItem(INDEX_KEY, String(index)); } catch (e) {}
+                }
+                return index;
+            }
+
+            // location.replace() keeps the same place in history: say so first.
+            function replaceWith(target) {
+                if (store) { try { store.setItem(REPLACE_KEY, '1'); } catch (e) {} }
+                location.replace(target);
+            }
+
+            // A message parameter has done its job once the page is drawn; keep it out
+            // of the address so a refresh does not replay it.
+            function tidyAddress() {
+                try {
+                    const u = new URL(location.href);
+                    if (!u.searchParams.has('sp_flash')) return;
+                    u.searchParams.delete('sp_flash');
+                    history.replaceState(history.state, '', u.pathname + (u.search || '') + u.hash);
+                } catch (e) {}
+            }
+
+            // Bring the trail up to date with the screen now showing.
+            function sync(fromCache) {
+                const type = fromCache ? 'back_forward' : navigationType();
+                const index = historyIndex(type);
+
+                const cur = norm(location.href);
+                if (!cur) return;
+
+                if (isGate(cur)) { writeTrail([]); takeFlag(); return; }
+
+                const parent = parentKey();
+                const flag = takeFlag();
+                const trail = readTrail();
+
+                if (isRoot(cur)) { writeTrail([{ u: cur, p: null, i: index }]); return; }
+
+                // We asked for this move ourselves (the back arrow).
+                if (flag && cur !== flag.target && !flag.fixed) {
+                    // Browser history did not line up with the trail: go there directly.
+                    setFlag({ target: flag.target, t: Date.now(), fixed: true });
+                    replaceWith(flag.target);
+                    return;
+                }
+
+                const top = trail.length ? trail[trail.length - 1] : null;
+                const at = indexOfKey(trail, cur);
+
+                if (at >= 0) {
+                    // A screen we already know: a refresh, a save, the back key, or a
+                    // link onto a screen behind us. Either way the trail ends here now.
+                    trail.length = at + 1;
+                    trail[at].i = index;
+                    trail[at].p = parent;
+                } else if (flag) {
+                    // Sent to the logical parent in place of the screen we were on.
+                    trail.pop();
+                    trail.push({ u: cur, p: parent, i: index });
+                } else if (top && pathOf(top.u) === pathOf(cur) && parent !== top.u) {
+                    // Another view of the screen we are on (tab, filter, page number):
+                    // same address path, and not a child of it.
+                    top.u = cur;
+                    top.p = parent;
+                    top.i = index;
+                } else {
+                    trail.push({ u: cur, p: parent, i: index });
+                }
+                writeTrail(trail);
+            }
+
+            tidyAddress();
+            sync(false);
+
+            // A page restored from the back/forward cache does not run scripts again.
+            window.addEventListener('pageshow', function(e) {
+                if (e.persisted) sync(true);
+            });
 
             $(document).on('click', '.sp-header-back', function(e) {
                 // Let modifier / non-primary clicks (open in new tab, etc.) behave normally.
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.which === 'number' && e.which > 1)) {
                     return;
                 }
-                if (cameFromInsideApp()) {
-                    e.preventDefault();
-                    window.history.back();
+
+                const cur = norm(location.href);
+                const fallback = norm(this.getAttribute('href'));
+                if (!cur || !store) return; // no trail available: follow the href
+
+                const trail = readTrail();
+                const top = trail.length ? trail[trail.length - 1] : null;
+                let prev = null;
+                if (top && top.u === cur && trail.length > 1) {
+                    prev = trail[trail.length - 2];
                 }
-                // else: allow the anchor's hardcoded parent href to be followed.
+
+                let target = prev ? prev.u : fallback;
+                if (!target || target === cur) target = (fallback && fallback !== cur) ? fallback : null;
+                if (!target) return;
+
+                e.preventDefault();
+                setFlag({ target: target, t: Date.now() });
+
+                let here = NaN;
+                try { here = (window.history.state && typeof window.history.state.spIdx === 'number') ? window.history.state.spIdx : NaN; } catch (err) {}
+                const delta = (prev && typeof prev.i === 'number' && !isNaN(here)) ? (prev.i - here) : 0;
+
+                if (delta < 0 && window.history.length > -delta) {
+                    window.history.go(delta);
+                    // If history had nothing to give (or is very slow), go there directly.
+                    setTimeout(function() {
+                        if (document.visibilityState === 'visible' && norm(location.href) === cur) {
+                            replaceWith(target);
+                        }
+                    }, 1800);
+                } else {
+                    // No trail behind us: replace this screen with its parent, so the
+                    // phone's own back key does not return to the child either.
+                    replaceWith(target);
+                }
             });
         },
 

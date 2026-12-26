@@ -3,7 +3,7 @@
  * Plugin Name: Saint Porphyrius
  * Plugin URI: https://saintporphyrius.org
  * Description: A mobile-first church community app with Arabic interface
- * Version: 6.11.3
+ * Version: 6.12.0
  * Author: Michael B. William
  * Author URI: https://michaelbwilliam.com/
  * Text Domain: saint-porphyrius
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('SP_PLUGIN_VERSION', '6.11.3');
+define('SP_PLUGIN_VERSION', '6.12.0');
 define('SP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('SP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -583,11 +583,101 @@ class Saint_Porphyrius {
             // before it includes the screen, so a screen that handles a POST would have no
             // way to redirect afterwards (PRG) -- headers would already be sent. Buffering
             // keeps that option open; SP_Form_Guard::redirect() discards the buffer.
+            $this->maybe_serve_flash_page();
+
             ob_start();
             include SP_PLUGIN_DIR . 'templates/app-wrapper.php';
+
+            if ($this->flash_page_and_redirect()) {
+                exit;
+            }
+
             ob_end_flush();
             exit;
         }
+    }
+
+    /**
+     * Screens that answer a form by drawing the result straight away leave a POST in
+     * the browser's history. Going back onto it later shows the browser's "confirm
+     * form resubmission" error instead of the app. Rather than rewrite every such
+     * screen, the finished page is kept for a moment and the browser is sent to fetch
+     * it with an ordinary GET: same page, same message, nothing to resubmit.
+     */
+    private function flash_page_and_redirect() {
+        if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
+            return false;
+        }
+        if (!is_user_logged_in() || headers_sent() || ob_get_level() < 1) {
+            return false;
+        }
+        if (function_exists('http_response_code') && (int) http_response_code() !== 200) {
+            return false;
+        }
+        if (!apply_filters('sp_flash_post_pages', true)) {
+            return false;
+        }
+
+        $html = ob_get_contents();
+        if (!is_string($html) || strlen($html) < 200 || strlen($html) > 3 * MB_IN_BYTES || stripos($html, '</html>') === false) {
+            return false;
+        }
+
+        $token = wp_generate_password(20, false, false);
+        if (!set_transient('sp_flash_' . get_current_user_id() . '_' . $token, $html, 3 * MINUTE_IN_SECONDS)) {
+            return false;
+        }
+
+        $request_uri = isset($_SERVER['REQUEST_URI']) ? wp_unslash($_SERVER['REQUEST_URI']) : '/app/';
+        $url = add_query_arg('sp_flash', $token, remove_query_arg('sp_flash', home_url($this->strip_home_path($request_uri))));
+
+        ob_end_clean();
+        nocache_headers();
+        wp_safe_redirect($url, 303);
+        return true;
+    }
+
+    /**
+     * Second half of flash_page_and_redirect(): hand back the page kept a moment ago.
+     * It can be read once, and only by the member it was drawn for; after that (a
+     * refresh, or coming back later) the screen is simply drawn fresh.
+     */
+    private function maybe_serve_flash_page() {
+        if (empty($_GET['sp_flash']) || !is_string($_GET['sp_flash'])) {
+            return;
+        }
+
+        $token = preg_replace('/[^A-Za-z0-9]/', '', wp_unslash($_GET['sp_flash']));
+        unset($_GET['sp_flash'], $_REQUEST['sp_flash']);
+
+        if ($token === '' || !is_user_logged_in()) {
+            return;
+        }
+        if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] !== 'GET') {
+            return;
+        }
+
+        $key  = 'sp_flash_' . get_current_user_id() . '_' . $token;
+        $html = get_transient($key);
+        if (!is_string($html) || $html === '') {
+            return;
+        }
+
+        delete_transient($key);
+        nocache_headers();
+        header('Content-Type: text/html; charset=' . get_bloginfo('charset'));
+        echo $html; // phpcs:ignore WordPress.Security.EscapeOutput -- our own rendered page, stored a moment ago for this user
+        exit;
+    }
+
+    /** REQUEST_URI includes the site's sub-directory, if any; home_url() adds it again. */
+    private function strip_home_path($request_uri) {
+        $home_path = (string) wp_parse_url(home_url(), PHP_URL_PATH);
+        $home_path = rtrim($home_path, '/');
+        if ($home_path !== '' && strpos($request_uri, $home_path) === 0) {
+            $request_uri = substr($request_uri, strlen($home_path));
+        }
+        return '/' . ltrim($request_uri, '/');
     }
     
     public function enqueue_frontend_assets() {

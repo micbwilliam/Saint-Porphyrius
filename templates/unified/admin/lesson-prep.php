@@ -22,7 +22,7 @@ $config = $handler->get_config();
 
 <div class="sp-unified-header">
     <div class="sp-header-inner">
-        <a href="<?php echo home_url('/app/admin/dashboard'); ?>" class="sp-header-back">
+        <a href="<?php echo home_url('/app/admin'); ?>" class="sp-header-back">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="15 18 9 12 15 6"></polyline>
             </svg>

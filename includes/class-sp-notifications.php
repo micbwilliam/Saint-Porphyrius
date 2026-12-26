@@ -1004,6 +1004,14 @@ class SP_Notifications {
     }
 
     /**
+     * Drop a batch without writing or sending anything. For a caller that replaces the
+     * automatic per-member notices with one message of its own.
+     */
+    public function cancel_batch() {
+        $this->batch = null;
+    }
+
+    /**
      * Flush a batch. $summary_title/$summary_message are the single push everyone gets;
      * pass an empty title to write the inbox rows but send no push.
      */

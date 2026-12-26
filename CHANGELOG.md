@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.12.0] - 2026-12-26
+
+### Added
+
+#### 👥 Points for everyone — add or deduct in one go
+
+**Admin → إدارة النقاط → نقاط للجميع.** Choose إضافة or خصم, the number of points, an icon, and write the title and text of the notification members will receive. One tap applies it to every member (admins are not in the points economy and are left out) after a confirmation that states how many members are affected.
+
+- Members get **one** notification with the admin's own words and icon — in the app's inbox and as a push — instead of the automatic "+N points" notice. The notification can be switched off for a silent adjustment.
+- The title is what each member sees in their points history. If the text is left empty a sensible default is written.
+- Submitting the same form twice (a double tap, a refresh) changes nobody's balance a second time.
+- A deduction can take a balance below zero, exactly as a single manual deduction can; the confirmation says so.
+
+### Fixed
+
+#### ⬅️ The back arrow went to the wrong page
+
+The arrow in the header asked the browser where the member had come from, and the browser's answer is wrong in exactly the cases that matter. A full pass over every screen's back link and the ways members actually move through the app found:
+
+- **Two pages could bounce between each other for ever.** Opening an event from a notification and pressing back went to the events list — whose "previous page" was now the event, so back there returned to the event, and so on. The same happened from any shared link or fresh launch.
+- **After saving a form, back stayed on the same page** (or needed two or three presses), because the saved page had replaced itself in history.
+- **Tabs and filters of one screen counted as separate pages**, so back walked through every tab that had been opened before leaving the screen.
+- **The bus-bookings screen's back arrow opened the events list instead of the event** it belongs to (the link used a parameter the events screen does not read).
+- **Pressing the phone's own back key onto a page that had just saved something showed the browser's "confirm form resubmission" error** instead of the app. Eleven admin screens and the member's notifications screen answered a form by drawing the result directly; they now hand the browser an ordinary page to load, so there is nothing to resubmit, and a refresh no longer repeats the action.
+
+The arrow now follows the app's own trail of the screens visited in this tab. A new screen is added to the trail; the same screen again (a save, a tab, a filter) is not; arriving at a screen already in the trail cuts the trail back to it, so nothing can loop. Back goes to the previous screen in the trail with a real history step — keeping the scroll position — and each page records its exact place in the browser's history so the step is right however the phone's back key and the arrow were mixed. With no trail (a notification, a fresh launch) it goes to the screen's logical parent and takes the current screen's place, so the phone's back key does not return to it either.
+
 ## [6.11.3] - 2026-12-26
 
 ### Fixed

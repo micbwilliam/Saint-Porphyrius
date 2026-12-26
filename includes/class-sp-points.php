@@ -495,6 +495,134 @@ class SP_Points {
         $type = $points >= 0 ? 'adjustment' : 'penalty';
         return $this->add($user_id, $points, $type, null, $reason, $dedupe_key);
     }
+
+    /** Most points one "for everyone" action may add or take. */
+    const BULK_MAX_POINTS = 10000;
+
+    /** Icons the admin can pick for a "for everyone" notification. */
+    public static function get_bulk_icons() {
+        return array('🎁', '⭐', '🎉', '🏆', '❤️', '🙏', '✝️', '🎄', '🕊️', '📉', '⚠️', '⏰');
+    }
+
+    /**
+     * Everyone in the points economy: members, minus admins and other unranked accounts.
+     *
+     * @return int[]
+     */
+    public function get_bulk_member_ids() {
+        $ids = get_users(array('role' => 'sp_member', 'fields' => 'ID'));
+        $ids = array_diff(array_map('intval', $ids), $this->get_unranked_user_ids());
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Add points to, or take points from, every member in one go.
+     *
+     * Each member's row carries a key built from $token, so submitting the same form
+     * twice (a double tap, a refresh) changes nobody's balance a second time. Members
+     * get one notice with the admin's own words instead of the automatic "+N" one.
+     *
+     * @param int    $points Signed: positive adds, negative deducts.
+     * @param array  $args   title, message, icon, notify (bool), token.
+     * @return array|WP_Error array('members' => n, 'changed' => n, 'points' => signed)
+     */
+    public function adjust_all($points, $args = array()) {
+        $points = (int) $points;
+        $args = wp_parse_args($args, array(
+            'title'   => '',
+            'message' => '',
+            'icon'    => '',
+            'notify'  => true,
+            'token'   => '',
+        ));
+
+        if ($points === 0 || abs($points) > self::BULK_MAX_POINTS) {
+            return new WP_Error('bad_points', sprintf(__('عدد النقاط يجب أن يكون بين 1 و %d', 'saint-porphyrius'), self::BULK_MAX_POINTS));
+        }
+
+        $token = sanitize_key($args['token']);
+        if ($token === '') {
+            return new WP_Error('no_token', __('خطأ في التحقق', 'saint-porphyrius'));
+        }
+
+        $member_ids = $this->get_bulk_member_ids();
+        if (empty($member_ids)) {
+            return new WP_Error('no_members', __('لا يوجد أعضاء', 'saint-porphyrius'));
+        }
+
+        $adding = $points > 0;
+        $abs    = abs($points);
+
+        $icon = in_array($args['icon'], self::get_bulk_icons(), true) ? $args['icon'] : ($adding ? '🎁' : '📉');
+
+        $title = sanitize_text_field($args['title']);
+        if ($title === '') {
+            $title = $adding
+                ? sprintf(__('+%d نقطة هدية للجميع', 'saint-porphyrius'), $abs)
+                : sprintf(__('خصم %d نقطة من الجميع', 'saint-porphyrius'), $abs);
+        }
+
+        $message = sanitize_textarea_field($args['message']);
+        if ($message === '') {
+            $message = $adding
+                ? sprintf(__('أبناء برفوريوس! تم إضافة %d نقطة لرصيد كل واحد فيكم 🎉', 'saint-porphyrius'), $abs)
+                : sprintf(__('أبناء برفوريوس! تم خصم %d نقطة من رصيد كل واحد فيكم.', 'saint-porphyrius'), $abs);
+        }
+
+        // What each member sees in their points history.
+        $reason = $title;
+
+        $notifications = SP_Notifications::get_instance();
+        $own_batch     = !$notifications->is_batching();
+        if ($own_batch) {
+            // Buffer the automatic "+N points" notices so they can be thrown away:
+            // one push per member is exactly what this must not produce.
+            $notifications->begin_batch();
+        }
+
+        $changed_ids = array();
+        $failed      = 0;
+
+        foreach ($member_ids as $member_id) {
+            $result = $this->adjust($member_id, $points, $reason, self::make_dedupe_key('bulk', $token, $member_id));
+
+            if (is_wp_error($result)) {
+                $failed++;
+                continue;
+            }
+            if (empty($result['duplicate'])) {
+                $changed_ids[] = (int) $member_id;
+            }
+        }
+
+        if ($own_batch) {
+            $notifications->cancel_batch();
+        }
+
+        if (!empty($changed_ids) && !empty($args['notify'])) {
+            $url = home_url('/app/points');
+
+            $notifications->create_inbox_for_users($changed_ids, array(
+                'title'   => $title,
+                'message' => $message,
+                'icon'    => $icon,
+                'type'    => 'points',
+                'url'     => $url,
+            ));
+
+            if ($notifications->is_configured()) {
+                $notifications->queue_to_users($changed_ids, $icon . ' ' . $title, $message, $url, 'admin_bulk_points');
+            }
+        }
+
+        return array(
+            'members' => count($member_ids),
+            'changed' => count($changed_ids),
+            'failed'  => $failed,
+            'points'  => $points,
+        );
+    }
     
     /**
      * Get points summary statistics

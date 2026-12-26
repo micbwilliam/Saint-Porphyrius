@@ -54,7 +54,7 @@ foreach ($bookings as $booking) {
 <!-- Header -->
 <div class="sp-unified-header sp-header-colored" style="--header-color: <?php echo esc_attr($event->type_color); ?>;">
     <div class="sp-header-inner">
-        <a href="<?php echo home_url('/app/admin/events?action=edit&id=' . $event->id); ?>" class="sp-header-back">
+        <a href="<?php echo home_url('/app/admin/events?action=edit&event_id=' . $event->id); ?>" class="sp-header-back">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="15 18 9 12 15 6"></polyline>
             </svg>
@@ -544,7 +544,7 @@ foreach ($bookings as $booking) {
 
     <!-- Quick Actions -->
     <div class="sp-section sp-quick-actions">
-        <a href="<?php echo home_url('/app/admin/events?action=edit&id=' . $event->id); ?>" class="sp-btn sp-btn-outline sp-btn-block">
+        <a href="<?php echo home_url('/app/admin/events?action=edit&event_id=' . $event->id); ?>" class="sp-btn sp-btn-outline sp-btn-block">
             ← <?php _e('العودة للفعالية', 'saint-porphyrius'); ?>
         </a>
     </div>
