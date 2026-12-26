@@ -156,7 +156,7 @@ $user_rank = $points_handler->get_rank($current_user->ID);
             </div>
             <div class="sp-hero-stat sp-hero-stat--<?php echo esc_attr($sp_points_trend); ?>">
                 <span class="sp-hero-stat-value">
-                    <?php echo esc_html($user_points); ?>
+                    <span class="sp-hero-points-number"><?php echo esc_html($user_points); ?></span>
                     <?php if ($sp_points_trend === 'up'): ?>
                         <span class="sp-hero-trend sp-hero-trend--up" title="<?php esc_attr_e('النقاط في ارتفاع', 'saint-porphyrius'); ?>">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
@@ -171,6 +171,59 @@ $user_rank = $points_handler->get_rank($current_user->ID);
             </div>
         </div>
     </div>
+
+    <?php
+    // Seasonal greeting + feast gifts (Christmas / New Year)
+    $sp_seasonal = SP_Seasonal::get_instance();
+    $sp_seasonal_settings = $sp_seasonal->get_settings();
+    if ($sp_seasonal->is_theme_on() && !empty($sp_seasonal_settings['banner_enabled']) && $sp_seasonal_settings['banner_title'] !== ''):
+    ?>
+    <div class="sp-season-banner">
+        <div class="sp-season-banner-icon" aria-hidden="true">🎄</div>
+        <div class="sp-season-banner-text">
+            <h3><?php echo esc_html($sp_seasonal_settings['banner_title']); ?></h3>
+            <?php if ($sp_seasonal_settings['banner_text'] !== ''): ?>
+            <p><?php echo esc_html($sp_seasonal_settings['banner_text']); ?></p>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php foreach ($sp_seasonal->get_gifts_for_user($current_user->ID) as $sp_gift):
+        $sp_gift_class = $sp_gift['state'] === 'upcoming' ? 'is-upcoming' : ($sp_gift['claimed'] ? 'is-claimed' : 'is-open');
+    ?>
+    <div class="sp-gift-card <?php echo esc_attr($sp_gift_class); ?>" data-gift="<?php echo esc_attr($sp_gift['key']); ?>">
+        <div class="sp-gift-box" aria-hidden="true">
+            <div class="sp-gift-box-glow"></div>
+            <div class="sp-gift-points-pop"></div>
+            <div class="sp-gift-box-lid"></div>
+            <div class="sp-gift-box-body"></div>
+        </div>
+        <div class="sp-gift-text">
+            <h3><?php echo esc_html($sp_gift['icon'] . ' ' . $sp_gift['title']); ?></h3>
+            <?php if ($sp_gift['message'] !== ''): ?>
+            <p><?php echo esc_html($sp_gift['message']); ?></p>
+            <?php endif; ?>
+            <?php if ($sp_gift['state'] === 'upcoming'): ?>
+                <span class="sp-gift-status">
+                    <?php printf(
+                        /* translators: 1: points, 2: date */
+                        esc_html__('🔒 %1$d نقطة — تفتح يوم %2$s', 'saint-porphyrius'),
+                        (int) $sp_gift['points'],
+                        esc_html(date_i18n('j F', strtotime($sp_gift['starts'])))
+                    ); ?>
+                </span>
+            <?php elseif ($sp_gift['claimed']): ?>
+                <span class="sp-gift-status"><?php printf(esc_html__('✓ تم فتح الهدية +%d', 'saint-porphyrius'), (int) $sp_gift['points']); ?></span>
+            <?php else: ?>
+                <button type="button" class="sp-gift-open-btn">
+                    <?php printf(esc_html__('افتح هديتك 🎁 +%d نقطة', 'saint-porphyrius'), (int) $sp_gift['points']); ?>
+                </button>
+                <div class="sp-gift-note" role="status"></div>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endforeach; ?>
 
     <?php // Birthday Celebration Card with Gift Selection ?>
     <?php if ($birthday_info): 

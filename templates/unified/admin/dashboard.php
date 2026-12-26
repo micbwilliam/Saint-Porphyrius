@@ -95,6 +95,7 @@ $menu_groups = array(
         'icon'  => '⚙️',
         'items' => array(
             array('url' => '/app/admin/notifications',   'icon' => '🔔', 'bg' => '#FEF3C7', 'color' => '#D97706', 'title' => __('الإشعارات', 'saint-porphyrius'),               'desc' => __('إرسال إشعارات وإدارة المشتركين', 'saint-porphyrius'), 'badge' => $push_subscriber_count, 'badge_class' => 'info'),
+            array('url' => '/app/admin/seasonal',        'icon' => '🎄', 'bg' => '#FEE2E2', 'color' => '#B91C1C', 'title' => __('الأعياد والهدايا', 'saint-porphyrius'),          'desc' => __('شكل عيد الميلاد والثلج وهدايا النقاط', 'saint-porphyrius')),
             array('url' => '/app/admin/gamification',    'icon' => '🎁', 'bg' => '#FCE7F3', 'color' => '#DB2777', 'title' => __('إعدادات المكافآت', 'saint-porphyrius'),         'desc' => __('ضبط نقاط عيد الميلاد والملف الشخصي', 'saint-porphyrius')),
             array('url' => '/app/admin/point-sharing',   'icon' => '💰', 'bg' => '#FEF3C7', 'color' => '#D97706', 'title' => __('إعدادات مشاركة النقاط', 'saint-porphyrius'),    'desc' => __('ضبط رسوم مشاركة النقاط بين الأعضاء', 'saint-porphyrius')),
             array('url' => '/app/admin/pwa-settings',    'icon' => '📱', 'bg' => '#EDE9FE', 'color' => '#7C3AED', 'title' => __('إعدادات التطبيق', 'saint-porphyrius'),          'desc' => __('تغيير اسم التطبيق والألوان والمظهر', 'saint-porphyrius')),

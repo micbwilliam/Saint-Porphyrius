@@ -32,7 +32,20 @@ class SP_Excuses {
     /**
      * Get excuse cost based on days before event
      */
-    public function get_excuse_cost($event_id) {
+    public function get_excuse_cost($event_id, $user_id = 0) {
+        $cost_info = $this->get_base_excuse_cost($event_id);
+
+        // Points-free members can excuse themselves at no cost.
+        if ($user_id && is_array($cost_info) && !empty($cost_info['can_submit']) && SP_Points::is_exempt($user_id)) {
+            $cost_info['cost'] = 0;
+            $cost_info['exempt'] = true;
+            $cost_info['message'] = __('تقديم الاعتذار مجاني لك', 'saint-porphyrius');
+        }
+
+        return $cost_info;
+    }
+
+    private function get_base_excuse_cost($event_id) {
         global $wpdb;
         
         // Get event with type info
@@ -118,7 +131,7 @@ class SP_Excuses {
         }
         
         // Get excuse cost
-        $cost_info = $this->get_excuse_cost($event_id);
+        $cost_info = $this->get_excuse_cost($event_id, $user_id);
         if (!$cost_info || !$cost_info['can_submit']) {
             return array(
                 'success' => false,
@@ -169,23 +182,28 @@ class SP_Excuses {
         $event = $events_handler->get($event_id);
         $event_title = $event ? $event->title : sprintf(__('فعالية #%d', 'saint-porphyrius'), $event_id);
 
-        // Deduct points
-        $points_handler->add(
-            $user_id,
-            -$cost_info['cost'],
-            'excuse_submission',
-            $event_id,
-            sprintf(__('رسوم تقديم اعتذار لـ: %s', 'saint-porphyrius'), $event_title),
-            SP_Points::make_dedupe_key('excuse_sub', $excuse_id)
-        );
+        // Deduct points (nothing to deduct for a points-free member)
+        if ($cost_info['cost'] > 0) {
+            $points_handler->add(
+                $user_id,
+                -$cost_info['cost'],
+                'excuse_submission',
+                $event_id,
+                sprintf(__('رسوم تقديم اعتذار لـ: %s', 'saint-porphyrius'), $event_title),
+                SP_Points::make_dedupe_key('excuse_sub', $excuse_id)
+            );
+        }
         
         return array(
             'success' => true,
-            'message' => sprintf(
-                __('ابن/بنت برفوريوس! تم تسجيل اعتذارك (تم خصم %d نقطة). وحشتنا! مستنينك المرة الجاية 🙏', 'saint-porphyrius'),
-                $cost_info['cost']
-            ),
-            'excuse_id' => $wpdb->insert_id,
+            'message' => $cost_info['cost'] > 0
+                ? sprintf(
+                    __('ابن/بنت برفوريوس! تم تسجيل اعتذارك (تم خصم %d نقطة). وحشتنا! مستنينك المرة الجاية 🙏', 'saint-porphyrius'),
+                    $cost_info['cost']
+                )
+                : __('ابن/بنت برفوريوس! تم تسجيل اعتذارك بدون أي خصم. وحشتنا! مستنينك المرة الجاية 🙏', 'saint-porphyrius'),
+            // The excuse's own id: insert_id would by now be the points-log row.
+            'excuse_id' => $excuse_id,
         );
     }
     
@@ -402,14 +420,17 @@ class SP_Excuses {
         // Deduct double the original points as penalty
         $penalty_points = $excuse->points_deducted * 2;
         $points_handler = SP_Points::get_instance();
-        $points_handler->add(
-            $excuse->user_id,
-            -$penalty_points,
-            'excuse_denied',
-            $excuse->event_id,
-            sprintf(__('رفض الاعتذار لـ: %s - خصم مضاعف', 'saint-porphyrius'), $event_title),
-            SP_Points::make_dedupe_key('excuse_deny', $excuse->id)
-        );
+        // A free excuse (points-free member) has no fee to double.
+        if ($penalty_points > 0) {
+            $points_handler->add(
+                $excuse->user_id,
+                -$penalty_points,
+                'excuse_denied',
+                $excuse->event_id,
+                sprintf(__('رفض الاعتذار لـ: %s - خصم مضاعف', 'saint-porphyrius'), $event_title),
+                SP_Points::make_dedupe_key('excuse_deny', $excuse->id)
+            );
+        }
         
         // Send notification to the user
         $this->notify_excuse_result($excuse, 'denied', $penalty_points);

@@ -19,7 +19,8 @@ $share_history = $sharing_handler->get_share_history($user_id, array('limit' => 
 $share_history_sent = $sharing_handler->get_share_history($user_id, array('limit' => 20, 'direction' => 'sent'));
 $share_history_received = $sharing_handler->get_share_history($user_id, array('limit' => 20, 'direction' => 'received'));
 $sharing_settings = $sharing_handler->get_settings();
-$fee_enabled = !empty($sharing_settings['fee_enabled']);
+// Points-free members pay no sharing fee, so the fee notice is not shown to them.
+$fee_enabled = !empty($sharing_settings['fee_enabled']) && !SP_Points::is_exempt($user_id);
 
 // Get current rank. Same story as the dashboard: this pulled a 100-row leaderboard
 // (a full aggregate of the points log) to find one number, and reported rank 0 for

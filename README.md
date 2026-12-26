@@ -105,8 +105,8 @@ Saint Porphyrius is a comprehensive church community management system designed 
 - **Min/Max Transfer Limits**
 - **Transfer History** and audit trail
 
-### 🔔 Push Notifications (OneSignal)
-- **OneSignal Web Push SDK v16** integration
+### 🔔 Push Notifications (native Web Push)
+- **Native Web Push** (VAPID + RFC 8291 encryption in pure PHP) — no third-party provider; works on Android, desktop and iPhone (installed to the Home Screen)
 - **Admin Notification Center** with 5-tab interface
 - **Custom In-App Subscription Prompt** with points incentive
 - **Auto-Triggers** for events, quizzes, and member approvals
@@ -211,7 +211,7 @@ Saint-Porphyrius/
 │   │   ├── main.js           # Core JavaScript
 │   │   ├── admin.js          # Admin JavaScript
 │   │   ├── pwa-installer.js  # PWA installation
-│   │   ├── onesignal-init.js # OneSignal push notifications
+│   │   ├── sp-push.js        # Native Web Push client
 │   │   └── service-worker.js # Service Worker
 │   ├── icons/                # PWA icons (72px-512px)
 │   └── manifest.json         # Web App Manifest
@@ -227,7 +227,7 @@ Saint-Porphyrius/
 │   ├── class-sp-forbidden.php       # Discipline system
 │   ├── class-sp-gamification.php    # Points & rewards
 │   ├── class-sp-migrator.php        # Database migrations
-│   ├── class-sp-notifications.php   # OneSignal push notifications
+│   ├── class-sp-notifications.php   # Push notifications + in-app inbox
 │   ├── class-sp-point-sharing.php   # Point sharing system
 │   ├── class-sp-points.php          # Points management
 │   ├── class-sp-qr-attendance.php   # QR check-in

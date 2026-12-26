@@ -409,6 +409,8 @@ class SP_Social_Profile {
             'bus_booking_refund'  => '🚌',
             'point_share_sent'    => '💝',
             'point_share_received'=> '💝',
+            'push_subscription'   => '🔔',
+            'seasonal_gift'       => '🎄',
         );
         
         return isset($icons[$type]) ? $icons[$type] : '⭐';
@@ -441,6 +443,10 @@ class SP_Social_Profile {
                 return sprintf('شارك %d نقطة مع صديق', abs($entry->points));
             case 'point_share_received':
                 return sprintf('حصل على %d نقطة هدية من صديق', $entry->points);
+            case 'push_subscription':
+                return sprintf('فعّل الإشعارات وحصل على %d نقطة هدية', $entry->points);
+            case 'seasonal_gift':
+                return sprintf('فتح هدية العيد وحصل على %d نقطة 🎁', $entry->points);
             case 'bonus':
                 return $entry->reason ?: sprintf('حصل على مكافأة %+d نقطة', $entry->points);
             case 'reward':

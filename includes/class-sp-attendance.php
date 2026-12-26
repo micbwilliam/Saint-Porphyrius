@@ -372,7 +372,7 @@ class SP_Attendance {
         // Batch the notifications for the whole loop.
         //
         // Each SP_Points::add() below notifies the member. Un-batched that meant, per
-        // member: one inbox INSERT and one blocking HTTP call to OneSignal with a 30s
+        // member: one inbox INSERT and one blocking HTTP call to the push provider with a 30s
         // timeout. For a 200-member mandatory event that is 200 sequential HTTP calls --
         // which runs out of max_execution_time long before it finishes, leaving points
         // awarded to some members and not others.

@@ -513,6 +513,51 @@ class SP_Points {
         return $stats;
     }
     
+    // ---------------------------------------------------------------- points-free members
+
+    /** User meta flag set by an admin on the members screen. */
+    const EXEMPT_META = 'sp_points_exempt';
+
+    private static $exempt_cache = array();
+
+    /**
+     * Is this member allowed to book and act without needing points?
+     *
+     * Exempt members pay no fees and pass every "do you have enough points" check
+     * (bus booking, excuse submission, the point-sharing fee). It does NOT cover
+     * points they hand to someone else -- the amount of a share or a birthday
+     * congratulation still has to exist and is still deducted, otherwise an exempt
+     * member would be a tap that creates unlimited points for other people. Penalties
+     * still apply too.
+     */
+    public static function is_exempt($user_id) {
+        $user_id = (int) $user_id;
+        if ($user_id <= 0) {
+            return false;
+        }
+        if (!isset(self::$exempt_cache[$user_id])) {
+            self::$exempt_cache[$user_id] = (bool) apply_filters(
+                'sp_points_exempt',
+                (bool) get_user_meta($user_id, self::EXEMPT_META, true),
+                $user_id
+            );
+        }
+        return self::$exempt_cache[$user_id];
+    }
+
+    /**
+     * Mark or unmark a member as points-free. Admin-only callers.
+     */
+    public static function set_exempt($user_id, $exempt) {
+        $user_id = (int) $user_id;
+        if ($exempt) {
+            update_user_meta($user_id, self::EXEMPT_META, 1);
+        } else {
+            delete_user_meta($user_id, self::EXEMPT_META);
+        }
+        unset(self::$exempt_cache[$user_id]);
+    }
+
     /**
      * Get reason types with labels
      */
@@ -597,6 +642,16 @@ class SP_Points {
                 'label_en' => 'Appeal Denied (Penalty)',
                 'label_ar' => 'رفض طلب (خصم)',
                 'color' => '#BE123C', // deep red
+            ),
+            'push_subscription' => array(
+                'label_en' => 'Notifications Bonus',
+                'label_ar' => 'هدية تفعيل الإشعارات',
+                'color' => '#0D9488', // teal
+            ),
+            'seasonal_gift' => array(
+                'label_en' => 'Feast Gift',
+                'label_ar' => 'هدية العيد',
+                'color' => '#B91C1C', // christmas red
             ),
         );
     }

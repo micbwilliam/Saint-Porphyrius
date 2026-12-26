@@ -3,7 +3,7 @@
  * Enables offline functionality and PWA features
  */
 
-const CACHE_NAME = 'sp-app-v2';
+const CACHE_NAME = 'sp-app-v3';
 const OFFLINE_URL = '/app/';
 
 // Assets to cache on install
@@ -101,33 +101,86 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Handle push notifications (for future use)
+// ---------------------------------------------------------------------------
+// Push notifications (native Web Push, sent by the site itself)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_ICON = '/wp-content/plugins/Saint-Porphyrius/assets/icons/icon-192x192.png';
+const DEFAULT_BADGE = '/wp-content/plugins/Saint-Porphyrius/assets/icons/icon-72x72.png';
+
 self.addEventListener('push', (event) => {
+  let data = {};
+
   if (event.data) {
-    const data = event.data.json();
-    const options = {
-      body: data.body || 'ابن/بنت برفوريوس! لديك إشعار جديد ⛪',
-      icon: '/wp-content/plugins/Saint-Porphyrius/assets/icons/icon-192x192.png',
-      badge: '/wp-content/plugins/Saint-Porphyrius/assets/icons/icon-72x72.png',
-      vibrate: [100, 50, 100],
-      dir: 'rtl',
-      lang: 'ar',
-      data: {
-        url: data.url || '/app/'
-      }
-    };
-    
-    event.waitUntil(
-      self.registration.showNotification(data.title || 'القديس برفوريوس', options)
-    );
+    try {
+      data = event.data.json();
+    } catch (e) {
+      data = { body: event.data.text() };
+    }
   }
+
+  const options = {
+    body: data.body || 'ابن/بنت برفوريوس! لديك إشعار جديد ⛪',
+    icon: data.icon || DEFAULT_ICON,
+    badge: data.badge || DEFAULT_BADGE,
+    vibrate: [100, 50, 100],
+    dir: 'rtl',
+    lang: 'ar',
+    data: {
+      url: data.url || '/app/'
+    }
+  };
+
+  // Same tag = the newer message replaces the older one instead of stacking.
+  if (data.tag) {
+    options.tag = data.tag;
+    options.renotify = true;
+  }
+
+  // A push must always end in a visible notification, or the browser may
+  // revoke the subscription.
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'القديس برفوريوس', options)
+  );
 });
 
-// Handle notification clicks
+// Open the target page: reuse an app window that is already open if there is one.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  
+
+  const target = new URL((event.notification.data && event.notification.data.url) || '/app/', self.location.origin);
+  // Never navigate off-site from a notification.
+  const url = target.origin === self.location.origin ? target.href : self.location.origin + '/app/';
+
   event.waitUntil(
-    clients.openWindow(event.notification.data.url || '/app/')
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.indexOf(self.location.origin + '/app') === 0 && 'focus' in client) {
+          return client.focus().then((focused) => {
+            if (focused && 'navigate' in focused) {
+              return focused.navigate(url).catch(() => self.clients.openWindow(url));
+            }
+            return self.clients.openWindow(url);
+          });
+        }
+      }
+      return self.clients.openWindow(url);
+    })
+  );
+});
+
+// The browser replaced the subscription (keys rotated or it expired). Subscribe
+// again with the same key; the page stores the new endpoint on the next visit.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const oldOptions = event.oldSubscription && event.oldSubscription.options;
+  if (!oldOptions || !oldOptions.applicationServerKey) {
+    return;
+  }
+
+  event.waitUntil(
+    self.registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: oldOptions.applicationServerKey
+    }).catch(() => {})
   );
 });

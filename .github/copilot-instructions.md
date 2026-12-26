@@ -41,7 +41,7 @@ All feature classes live in `includes/class-sp-*.php` and follow the **Singleton
 | `SP_Point_Sharing` | Member-to-member transfers |
 | `SP_Quiz` | Quiz engine |
 | `SP_Quiz_AI` | OpenAI question generation |
-| `SP_Notifications` | OneSignal + in-app inbox |
+| `SP_Notifications` | Native Web Push (`SP_WebPush`) + in-app inbox |
 | `SP_Social_Profile` | Aggregated member profiles |
 | `SP_Migrator` | Database migration runner |
 | `SP_Updater` | GitHub-based auto-updates |
@@ -154,7 +154,7 @@ All user-facing strings are in **Arabic**. Use proper Arabic grammar and church 
 | Service | Purpose | Config Location |
 |---------|---------|-----------------|
 | OpenAI | Quiz AI generation (GPT-4o) | `sp_quiz_settings` option |
-| OneSignal | Push notifications | `sp_push_settings` option |
+| Web Push (native, VAPID) | Push notifications | `sp_push_settings`, `sp_vapid_keys` options |
 | Google Maps | Event location URLs | Inline in event data |
 
 ---

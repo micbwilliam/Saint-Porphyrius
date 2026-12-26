@@ -55,7 +55,13 @@ class SP_Point_Sharing {
     /**
      * Calculate the fee for a given share amount
      */
-    public function calculate_fee($points) {
+    public function calculate_fee($points, $sender_id = 0) {
+        // Points-free members pay no sharing fee. The amount they give away is still
+        // theirs to have and is still deducted -- see SP_Points::is_exempt().
+        if ($sender_id && SP_Points::is_exempt($sender_id)) {
+            return 0;
+        }
+
         $settings = $this->get_settings();
 
         if (empty($settings['fee_enabled'])) {
@@ -103,7 +109,7 @@ class SP_Point_Sharing {
         global $wpdb;
 
         $points = absint($points);
-        $fee = $this->calculate_fee($points);
+        $fee = $this->calculate_fee($points, $sender_id);
         $total_cost = $points + $fee;
 
         // Validate (use total_cost for balance check)
@@ -222,7 +228,7 @@ class SP_Point_Sharing {
      */
     public function preview_share($sender_id, $recipient_id, $points) {
         $points = absint($points);
-        $fee = $this->calculate_fee($points);
+        $fee = $this->calculate_fee($points, $sender_id);
         $total_cost = $points + $fee;
 
         $sender_balance = $this->points_handler->get_balance($sender_id);
@@ -265,7 +271,7 @@ class SP_Point_Sharing {
      */
     public function can_share($sender_id, $recipient_id, $points) {
         $points = absint($points);
-        $fee = $this->calculate_fee($points);
+        $fee = $this->calculate_fee($points, $sender_id);
         $total_cost = $points + $fee;
 
         if ($sender_id == $recipient_id) {

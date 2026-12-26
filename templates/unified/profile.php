@@ -324,8 +324,9 @@ $sp_has_pending_edit = !empty($sp_pending_edit);
     <?php
     $push_handler = SP_Notifications::get_instance();
     $push_settings = $push_handler->get_settings();
-    if (!empty($push_settings['enabled']) && !empty($push_settings['app_id'])):
+    if ($push_handler->is_configured()):
         $is_push_subscribed = $push_handler->is_user_subscribed(get_current_user_id());
+        $push_bonus_due = $push_handler->is_subscription_bonus_due(get_current_user_id());
     ?>
     <div class="sp-section">
         <div class="sp-section-header">
@@ -347,9 +348,13 @@ $sp_has_pending_edit = !empty($sp_pending_edit);
             <button type="button" id="sp-push-toggle-btn" class="sp-btn <?php echo $is_push_subscribed ? 'sp-btn-outline' : 'sp-btn-primary'; ?> sp-btn-block">
                 <?php echo $is_push_subscribed ? '🔔 الإشعارات مفعّلة' : '🔕 تفعيل الإشعارات'; ?>
             </button>
-            <?php if (!empty($push_settings['subscription_points_enabled']) && $push_settings['subscription_points'] > 0 && !$is_push_subscribed): ?>
-            <p style="text-align: center; margin: 8px 0 0; font-size: 0.8rem; color: #059669; font-weight: 600;">
-                ⭐ هتاخد <?php echo esc_html($push_settings['subscription_points']); ?> نقطة عند التفعيل!
+            <button type="button" id="sp-push-test-btn" class="sp-btn sp-btn-outline sp-btn-block" style="display: none; margin-top: 8px;">
+                <?php _e('🧪 جرّب إشعار على جهازي', 'saint-porphyrius'); ?>
+            </button>
+            <p id="sp-push-note" style="display: none; text-align: center; margin: 8px 0 0; font-size: 0.8rem; color: var(--sp-text-secondary); line-height: 1.7;"></p>
+            <?php if ($push_bonus_due): ?>
+            <p id="sp-push-points-hint" style="text-align: center; margin: 8px 0 0; font-size: 0.85rem; color: #059669; font-weight: 700;">
+                🎁 <?php printf(esc_html__('هتاخد %d نقطة هدية عند تفعيل الإشعارات!', 'saint-porphyrius'), (int) $push_settings['subscription_points']); ?>
             </p>
             <?php endif; ?>
         </div>

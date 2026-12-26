@@ -429,6 +429,13 @@ class SP_Bus {
     }
     
     /**
+     * The booking fee this member actually owes: nothing for a points-free member.
+     */
+    private function fee_for_user($user_id, $booking_fee) {
+        return SP_Points::is_exempt($user_id) ? 0 : (int) $booking_fee;
+    }
+
+    /**
      * Book a seat
      */
     public function book_seat($event_bus_id, $user_id, $seat_row, $seat_number) {
@@ -503,6 +510,9 @@ class SP_Bus {
             "SELECT bus_booking_fee FROM $events_table WHERE id = %d",
             $event_id
         ));
+
+        // Points-free members book without a fee and without a balance check.
+        $booking_fee = $this->fee_for_user($user_id, $booking_fee);
         
         // Check if user has enough points
         if ($booking_fee > 0) {
@@ -1718,7 +1728,8 @@ class SP_Bus {
                     continue; // already holds an offer
                 }
                 // Points: keep them waiting (non-destructive) if they can't afford yet.
-                if ($booking_fee > 0 && $points_handler->get_balance($uid) < $booking_fee) {
+                $uid_fee = $this->fee_for_user($uid, $booking_fee);
+                if ($uid_fee > 0 && $points_handler->get_balance($uid) < $uid_fee) {
                     continue;
                 }
                 // Don't re-offer a seat the admin already skipped this user for.
@@ -1888,6 +1899,7 @@ class SP_Bus {
             "SELECT bus_booking_fee FROM {$wpdb->prefix}sp_events WHERE id = %d",
             $offer->event_id
         ));
+        $booking_fee = $this->fee_for_user($offer->user_id, $booking_fee);
         if ($booking_fee > 0 && SP_Points::get_instance()->get_balance($offer->user_id) < $booking_fee) {
             return new WP_Error('insufficient_points', __('رصيد العضو لم يعد كافياً. يمكنك تخطّيه للتالي.', 'saint-porphyrius'));
         }
@@ -2131,11 +2143,13 @@ class SP_Bus {
             // a seat is actually being booked. If the next user in line can't currently afford the
             // fee, skip them for THIS pass without removing them from the queue; the next eligible
             // user gets the seat, and the user keeps their position for future opportunities.
-            if ($booking_fee > 0) {
+            // Points-free members owe nothing, so they are never skipped for points.
+            $entry_fee = $this->fee_for_user($entry->user_id, $booking_fee);
+            if ($entry_fee > 0) {
                 $points_handler = SP_Points::get_instance();
                 $user_points = $points_handler->get_balance($entry->user_id);
                 
-                if ($user_points < $booking_fee) {
+                if ($user_points < $entry_fee) {
                     continue; // Try next person — entry stays as 'waiting'
                 }
             }
@@ -2198,11 +2212,11 @@ class SP_Bus {
             }
             
             // Deduct points if applicable
-            if ($booking_fee > 0) {
+            if ($entry_fee > 0) {
                 $points_handler = SP_Points::get_instance();
                 $points_handler->add(
                     $entry->user_id,
-                    -$booking_fee,
+                    -$entry_fee,
                     'bus_booking_fee',
                     $event_id,
                     sprintf(__('رسوم حجز مقعد الباص تلقائياً من قائمة الانتظار', 'saint-porphyrius')),

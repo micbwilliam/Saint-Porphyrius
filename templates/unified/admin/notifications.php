@@ -1,7 +1,7 @@
 <?php
 /**
  * Saint Porphyrius - Admin Notifications (Mobile)
- * OneSignal push notification management: settings, send, subscribers, log
+ * Native push notification management: settings, send, subscribers, log
  */
 
 if (!defined('ABSPATH')) {
@@ -21,10 +21,7 @@ $error_message = '';
 if (isset($_POST['sp_save_push_settings']) && wp_verify_nonce($_POST['_wpnonce'], 'sp_push_settings')) {
     $new_settings = array(
         'enabled' => !empty($_POST['enabled']) ? 1 : 0,
-        'app_id' => sanitize_text_field($_POST['app_id'] ?? ''),
-        'api_key' => sanitize_text_field($_POST['api_key'] ?? ''),
-        'safari_web_id' => sanitize_text_field($_POST['safari_web_id'] ?? ''),
-        'subscription_points' => absint($_POST['subscription_points'] ?? 10),
+        'subscription_points' => absint($_POST['subscription_points'] ?? 100),
         'subscription_points_enabled' => !empty($_POST['subscription_points_enabled']) ? 1 : 0,
         'auto_new_event' => !empty($_POST['auto_new_event']) ? 1 : 0,
         'auto_registration_approved' => !empty($_POST['auto_registration_approved']) ? 1 : 0,
@@ -70,7 +67,13 @@ if (isset($_POST['sp_send_notification']) && wp_verify_nonce($_POST['_wpnonce'],
         $error_message = $result->get_error_message();
     } else {
         $recipients = isset($result['recipients']) ? $result['recipients'] : 0;
-        $success_message = sprintf('تم إرسال الإشعار بنجاح إلى %d مشترك', $recipients);
+        if (!empty($result['inbox_only'])) {
+            $success_message = 'تم حفظ الإشعار في صندوق الإشعارات (الإشعارات الفورية غير مفعّلة)';
+        } elseif (!empty($result['queued'])) {
+            $success_message = sprintf('تم الإرسال إلى %d جهاز، وجاري استكمال الباقي في الخلفية', $recipients);
+        } else {
+            $success_message = sprintf('تم إرسال الإشعار بنجاح إلى %d جهاز', $recipients);
+        }
         // Refresh stats
         $stats = $notifications->get_stats();
     }
@@ -82,7 +85,19 @@ if (isset($_POST['sp_test_connection']) && wp_verify_nonce($_POST['_wpnonce'], '
     if (is_wp_error($test_result)) {
         $error_message = 'فشل الاتصال: ' . $test_result->get_error_message();
     } else {
-        $success_message = '✅ ' . ($test_result['message'] ?? 'تم الاتصال بنجاح!');
+        $success_message = ($test_result['message'] ?? 'تم الاتصال بنجاح!')
+            . ' — ' . sprintf('%d جهاز مشترك', (int) $test_result['subscribers'])
+            . (empty($test_result['https']) ? ' — ⚠️ الموقع ليس على HTTPS، والمتصفحات لن تسمح بالاشتراك' : '');
+    }
+}
+
+// Send a test push to the admin's own devices
+if (isset($_POST['sp_test_self_push']) && wp_verify_nonce($_POST['_wpnonce'], 'sp_push_settings')) {
+    $self_result = $notifications->send_test_to_user(get_current_user_id());
+    if (is_wp_error($self_result)) {
+        $error_message = $self_result->get_error_message();
+    } else {
+        $success_message = sprintf('✅ وصل الإشعار التجريبي إلى %d من أجهزتك', (int) $self_result['recipients']);
     }
 }
 
@@ -157,12 +172,12 @@ if ($current_tab === 'log') {
         <div style="display: flex; align-items: center; gap: var(--sp-space-md);">
             <span style="font-size: 2rem;">⚠️</span>
             <div>
-                <h3 style="margin: 0 0 var(--sp-space-xs) 0; color: #92400E;"><?php _e('OneSignal غير مفعّل', 'saint-porphyrius'); ?></h3>
-                <p style="margin: 0; color: #92400E;">اذهب إلى تبويب الإعدادات لإدخال بيانات OneSignal وتفعيل الإشعارات.</p>
+                <h3 style="margin: 0 0 var(--sp-space-xs) 0; color: #92400E;"><?php _e('الإشعارات الفورية غير مفعّلة', 'saint-porphyrius'); ?></h3>
+                <p style="margin: 0; color: #92400E;">اذهب إلى تبويب الإعدادات وفعّل الإشعارات. لا تحتاج أي حساب خارجي.</p>
             </div>
         </div>
         <a href="<?php echo home_url('/app/admin/notifications?tab=settings'); ?>" class="sp-btn sp-btn-primary" style="margin-top: var(--sp-space-md);">
-            ⚙️ إعداد OneSignal
+            ⚙️ إعدادات الإشعارات
         </a>
     </div>
     <?php endif; ?>
@@ -276,8 +291,8 @@ if ($current_tab === 'log') {
     
     <?php if (!$is_configured): ?>
     <div class="sp-alert" style="margin-bottom: var(--sp-space-md); padding: var(--sp-space-md); background: #FEF3C7; border-radius: var(--sp-radius-md); color: #92400E; display: flex; align-items: center; gap: var(--sp-space-sm);">
-        ⚠️ OneSignal غير مفعّل - سيتم حفظ الإشعار في صندوق الإشعارات فقط بدون إرسال push.
-        <a href="<?php echo home_url('/app/admin/notifications?tab=settings'); ?>" style="color: #D97706; font-weight: 600;">إعداد OneSignal</a>
+        ⚠️ الإشعارات الفورية غير مفعّلة - سيتم حفظ الإشعار في صندوق الإشعارات فقط بدون إرسال push.
+        <a href="<?php echo home_url('/app/admin/notifications?tab=settings'); ?>" style="color: #D97706; font-weight: 600;">الإعدادات</a>
     </div>
     <?php endif; ?>
     
@@ -573,9 +588,9 @@ if ($current_tab === 'log') {
     <form method="post">
         <?php wp_nonce_field('sp_push_settings'); ?>
         
-        <!-- OneSignal Connection -->
+        <!-- Native push -->
         <div class="sp-admin-card">
-            <h3 style="margin: 0 0 var(--sp-space-md) 0;">🔑 <?php _e('إعدادات OneSignal', 'saint-porphyrius'); ?></h3>
+            <h3 style="margin: 0 0 var(--sp-space-md) 0;">🔔 <?php _e('الإشعارات الفورية', 'saint-porphyrius'); ?></h3>
             
             <div style="margin-bottom: var(--sp-space-md);">
                 <label class="sp-form-label">
@@ -583,44 +598,33 @@ if ($current_tab === 'log') {
                     <?php _e('تفعيل الإشعارات', 'saint-porphyrius'); ?>
                 </label>
             </div>
-            
-            <div style="margin-bottom: var(--sp-space-md);">
-                <label class="sp-form-label"><?php _e('OneSignal App ID', 'saint-porphyrius'); ?></label>
-                <input type="text" name="app_id" class="sp-form-input" 
-                       value="<?php echo esc_attr($settings['app_id']); ?>"
-                       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" dir="ltr">
-                <p style="margin: 4px 0 0; font-size: 0.75rem; color: var(--sp-text-muted);">
-                    من لوحة تحكم OneSignal → Settings → Keys & IDs
-                </p>
+
+            <?php $sp_push_supported = class_exists('SP_WebPush') && SP_WebPush::is_supported(); ?>
+            <div style="padding: var(--sp-space-md); border-radius: var(--sp-radius-md); background: <?php echo $sp_push_supported && $is_configured ? '#ECFDF5' : '#FEF3C7'; ?>; font-size: 0.85rem; line-height: 1.9; margin-bottom: var(--sp-space-md);">
+                <?php if (!$sp_push_supported): ?>
+                    ⚠️ <?php _e('السيرفر لا يدعم Web Push (يلزم امتداد OpenSSL في PHP).', 'saint-porphyrius'); ?>
+                <?php elseif ($is_configured): ?>
+                    ✅ <?php _e('النظام يعمل من موقعك مباشرة — بدون OneSignal أو أي مزوّد خارجي.', 'saint-porphyrius'); ?><br>
+                    📱 <?php printf(esc_html__('%d جهاز مشترك', 'saint-porphyrius'), (int) $stats->total_subscribers); ?>
+                    <?php if (!is_ssl()): ?><br>⚠️ <?php _e('الموقع ليس على HTTPS: المتصفحات لن تسمح بالاشتراك.', 'saint-porphyrius'); ?><?php endif; ?>
+                <?php else: ?>
+                    ℹ️ <?php _e('فعّل الخيار أعلاه واحفظ. لا تحتاج أي حساب أو مفاتيح خارجية.', 'saint-porphyrius'); ?>
+                <?php endif; ?>
             </div>
             
-            <div style="margin-bottom: var(--sp-space-md);">
-                <label class="sp-form-label"><?php _e('OneSignal REST API Key', 'saint-porphyrius'); ?></label>
-                <input type="password" name="api_key" class="sp-form-input" 
-                       value="<?php echo esc_attr($settings['api_key']); ?>"
-                       placeholder="REST API Key..." dir="ltr">
-                <p style="margin: 4px 0 0; font-size: 0.75rem; color: var(--sp-text-muted);">
-                    المفتاح السري لإرسال الإشعارات من الخادم
-                </p>
-            </div>
-            
-            <div style="margin-bottom: var(--sp-space-md);">
-                <label class="sp-form-label"><?php _e('Safari Web ID (اختياري)', 'saint-porphyrius'); ?></label>
-                <input type="text" name="safari_web_id" class="sp-form-input" 
-                       value="<?php echo esc_attr($settings['safari_web_id']); ?>"
-                       placeholder="web.onesignal.auto.xxxxx" dir="ltr">
-            </div>
-            
-            <div style="display: flex; gap: var(--sp-space-sm);">
+            <div style="display: flex; gap: var(--sp-space-sm); flex-wrap: wrap;">
                 <button type="submit" name="sp_test_connection" class="sp-btn sp-btn-outline">
-                    🔌 <?php _e('اختبار الاتصال', 'saint-porphyrius'); ?>
+                    🔌 <?php _e('فحص النظام', 'saint-porphyrius'); ?>
+                </button>
+                <button type="submit" name="sp_test_self_push" class="sp-btn sp-btn-outline">
+                    🧪 <?php _e('أرسل إشعار تجريبي لجهازي', 'saint-porphyrius'); ?>
                 </button>
             </div>
         </div>
         
         <!-- Subscription Points -->
         <div class="sp-admin-card" style="margin-top: var(--sp-space-md);">
-            <h3 style="margin: 0 0 var(--sp-space-md) 0;">⭐ <?php _e('نقاط الاشتراك', 'saint-porphyrius'); ?></h3>
+            <h3 style="margin: 0 0 var(--sp-space-md) 0;">🎁 <?php _e('هدية تفعيل الإشعارات', 'saint-porphyrius'); ?></h3>
             
             <div style="margin-bottom: var(--sp-space-md);">
                 <label class="sp-form-label">
@@ -635,7 +639,7 @@ if ($current_tab === 'log') {
                        value="<?php echo esc_attr($settings['subscription_points']); ?>"
                        min="0" style="max-width: 150px;">
                 <p style="margin: 4px 0 0; font-size: 0.75rem; color: var(--sp-text-muted);">
-                    تُمنح مرة واحدة فقط لكل مستخدم عند أول اشتراك
+                    تُمنح مرة واحدة فقط لكل عضو، بعد وصول أول إشعار فعلي إلى جهازه
                 </p>
             </div>
         </div>
@@ -730,17 +734,15 @@ if ($current_tab === 'log') {
         </div>
     </form>
     
-    <!-- Setup Guide -->
+    <!-- How it works -->
     <div class="sp-admin-card" style="margin-top: var(--sp-space-lg); background: linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%); border: 1px solid #93C5FD;">
-        <h3 style="margin: 0 0 var(--sp-space-md) 0; color: #1E40AF;">📖 <?php _e('دليل الإعداد', 'saint-porphyrius'); ?></h3>
-        <ol style="margin: 0; padding-right: var(--sp-space-lg); font-size: 0.85rem; line-height: 1.8; color: #1E40AF;">
-            <li>سجل حساب مجاني في <a href="https://onesignal.com" target="_blank" style="color: #2563EB; font-weight: 600;">onesignal.com</a></li>
-            <li>أنشئ تطبيق جديد واختر "Web Push"</li>
-            <li>في Site Setup → اختر "Custom Code" واضبط الدومين</li>
-            <li>انسخ App ID و REST API Key من Settings → Keys & IDs</li>
-            <li>الصقهم هنا واضغط "اختبار الاتصال"</li>
-            <li>فعّل الإشعارات واحفظ!</li>
-        </ol>
+        <h3 style="margin: 0 0 var(--sp-space-md) 0; color: #1E40AF;">📖 <?php _e('كيف يعمل', 'saint-porphyrius'); ?></h3>
+        <ul style="margin: 0; padding-right: var(--sp-space-lg); font-size: 0.85rem; line-height: 1.8; color: #1E40AF;">
+            <li>الإشعارات تُرسل من موقعك مباشرة إلى المتصفحات، بدون أي مزوّد خارجي أو اشتراك مدفوع.</li>
+            <li>كل عضو يفعّل الإشعارات مرة على كل جهاز، من النافذة التي تظهر له أو من صفحة الملف الشخصي.</li>
+            <li>على الآيفون: يجب أولاً إضافة التطبيق إلى الشاشة الرئيسية وفتحه من الأيقونة.</li>
+            <li>الأجهزة التي تلغي الإذن تُحذف من القائمة تلقائياً.</li>
+        </ul>
     </div>
     
     <?php endif; ?>

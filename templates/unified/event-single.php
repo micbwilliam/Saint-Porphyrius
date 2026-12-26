@@ -886,7 +886,8 @@ if ($bus_booking_enabled) {
                 </div>
 
                 <!-- Price Section -->
-                <?php if ((int)$event->bus_booking_fee > 0): ?>
+                <?php // Points-free members are shown the "no fee" card: nothing will be deducted from them. ?>
+                <?php if ((int)$event->bus_booking_fee > 0 && !SP_Points::is_exempt(get_current_user_id())): ?>
                 <div style="background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%); border-radius: var(--sp-radius-lg); padding: 16px; margin-bottom: 16px; border-left: 4px solid var(--sp-primary);">
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                         <div style="display: flex; align-items: center; gap: 8px;">
@@ -1148,7 +1149,8 @@ if ($bus_booking_enabled) {
         $excuses_handler = SP_Excuses::get_instance();
         $user_id = get_current_user_id();
         $existing_excuse = $excuses_handler->get_user_excuse($event_id, $user_id);
-        $excuse_cost = $excuses_handler->get_excuse_cost($event_id);
+        $excuse_cost = $excuses_handler->get_excuse_cost($event_id, $user_id);
+        $excuse_is_free = !empty($excuse_cost['exempt']);
         $points_handler = SP_Points::get_instance();
         $user_balance = $points_handler->get_balance($user_id);
     ?>
@@ -1223,7 +1225,11 @@ if ($bus_booking_enabled) {
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                                 <span style="font-weight: 600; color: #92400E;"><?php _e('تكلفة الاعتذار', 'saint-porphyrius'); ?></span>
                                 <span style="font-size: var(--sp-font-size-lg); font-weight: 700; color: #92400E;">
-                                    -<?php echo esc_html($excuse_cost['cost']); ?> <?php _e('نقطة', 'saint-porphyrius'); ?>
+                                    <?php if ($excuse_is_free): ?>
+                                        <?php _e('مجاناً لك ✨', 'saint-porphyrius'); ?>
+                                    <?php else: ?>
+                                        -<?php echo esc_html($excuse_cost['cost']); ?> <?php _e('نقطة', 'saint-porphyrius'); ?>
+                                    <?php endif; ?>
                                 </span>
                             </div>
                             <p style="margin: 0; font-size: var(--sp-font-size-sm); color: #92400E;">
@@ -1276,10 +1282,12 @@ if ($bus_booking_enabled) {
                                     ></textarea>
                                 </div>
                                 
+                                <?php if (!$excuse_is_free): ?>
                                 <div style="background: var(--sp-background); padding: 12px; border-radius: var(--sp-radius-md); margin-bottom: 16px; font-size: var(--sp-font-size-sm);">
                                     <span class="dashicons dashicons-info" style="color: var(--sp-warning); margin-left: 4px;"></span>
                                     <?php _e('ملاحظة: في حالة رفض الاعتذار سيتم خصم ضعف النقاط المدفوعة', 'saint-porphyrius'); ?>
                                 </div>
+                                <?php endif; ?>
                                 
                                 <button type="button" class="sp-btn sp-btn-primary sp-btn-block sp-btn-lg" id="sp-show-excuse-modal-btn">
                                     <?php printf(__('تقديم الاعتذار (-%d نقطة)', 'saint-porphyrius'), $excuse_cost['cost']); ?>
@@ -1318,12 +1326,14 @@ if ($bus_booking_enabled) {
                             </p>
                         </div>
                         
+                        <?php if (!$excuse_is_free): ?>
                         <div style="background: var(--sp-error-light); padding: 12px; border-radius: var(--sp-radius-md); margin-bottom: 20px;">
                             <p style="margin: 0; color: #991B1B; font-size: var(--sp-font-size-sm);">
                                 <span class="dashicons dashicons-warning" style="font-size: 16px; width: 16px; height: 16px; margin-left: 4px;"></span>
                                 <?php printf(__('سيتم خصم %d نقطة من رصيدك', 'saint-porphyrius'), $excuse_cost['cost']); ?>
                             </p>
                         </div>
+                        <?php endif; ?>
                         
                         <div style="display: flex; flex-direction: column; gap: 12px;">
                             <button type="button" id="sp-cancel-excuse-btn" class="sp-btn sp-btn-primary sp-btn-block sp-btn-lg">

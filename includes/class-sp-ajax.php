@@ -43,6 +43,7 @@ class SP_Ajax {
         add_action('wp_ajax_sp_generate_reset_link', array($this, 'ajax_generate_reset_link'));
         add_action('wp_ajax_sp_admin_update_member', array($this, 'ajax_admin_update_member'));
         add_action('wp_ajax_sp_block_member', array($this, 'ajax_block_member'));
+        add_action('wp_ajax_sp_admin_toggle_points_exempt', array($this, 'ajax_toggle_points_exempt'));
         add_action('wp_ajax_sp_delete_member', array($this, 'ajax_delete_member'));
         add_action('wp_ajax_sp_manage_forbidden_status', array($this, 'ajax_manage_forbidden_status'));
         
@@ -113,6 +114,7 @@ class SP_Ajax {
         add_action('wp_ajax_sp_push_unsubscribe', array($this, 'ajax_push_unsubscribe'));
         add_action('wp_ajax_sp_push_send', array($this, 'ajax_push_send'));
         add_action('wp_ajax_sp_push_test', array($this, 'ajax_push_test'));
+        add_action('wp_ajax_sp_push_test_self', array($this, 'ajax_push_test_self'));
         
         // In-App Notification Inbox AJAX actions
         add_action('wp_ajax_sp_get_unread_notif_count', array($this, 'ajax_get_unread_notif_count'));
@@ -130,6 +132,7 @@ class SP_Ajax {
 
         // Birthday Gift AJAX actions
         add_action('wp_ajax_sp_claim_birthday_gift', array($this, 'ajax_claim_birthday_gift'));
+        add_action('wp_ajax_sp_claim_seasonal_gift', array($this, 'ajax_claim_seasonal_gift'));
 
         // Birthday Congratulations AJAX actions
         add_action('wp_ajax_sp_send_birthday_congrats', array($this, 'ajax_send_birthday_congrats'));
@@ -870,6 +873,48 @@ class SP_Ajax {
         }
     }
     
+    /**
+     * Mark / unmark a member as points-free (Admin only).
+     *
+     * Deliberately its own action and not a field of the member edit form: that
+     * form's save routine also serves members editing their own profile, and this
+     * flag must never be reachable from there.
+     */
+    public function ajax_toggle_points_exempt() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce($_POST['nonce'], 'sp_admin_nonce')) {
+            wp_send_json_error(array('message' => __('خطأ في التحقق', 'saint-porphyrius')));
+        }
+
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(array('message' => __('ليس لديك الصلاحية', 'saint-porphyrius')));
+        }
+
+        $member_id = isset($_POST['member_id']) ? absint($_POST['member_id']) : 0;
+        $member = $member_id ? get_userdata($member_id) : false;
+
+        if (!$member) {
+            wp_send_json_error(array('message' => __('معرف العضو غير صحيح', 'saint-porphyrius')));
+        }
+
+        $exempt = !empty($_POST['exempt']);
+        SP_Points::set_exempt($member_id, $exempt);
+
+        $total = count(get_users(array(
+            'role__in' => array('sp_member', 'sp_church_admin'),
+            'meta_key' => SP_Points::EXEMPT_META,
+            'meta_value' => '1',
+            'fields' => 'ID',
+        )));
+
+        wp_send_json_success(array(
+            'exempt' => SP_Points::is_exempt($member_id),
+            'total' => $total,
+            'message' => $exempt
+                ? __('العضو الآن يحجز ويعتذر بدون نقاط', 'saint-porphyrius')
+                : __('تم إرجاع العضو لنظام النقاط العادي', 'saint-porphyrius'),
+        ));
+    }
+
     /**
      * Block member AJAX handler (Admin only)
      */
@@ -2165,10 +2210,10 @@ class SP_Ajax {
     // ==========================================
 
     /**
-     * Handle push notification subscription
+     * Store this browser's native push subscription.
      */
     public function ajax_push_subscribe() {
-        if (!wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
             wp_send_json_error(array('message' => 'خطأ في التحقق'));
         }
 
@@ -2177,41 +2222,87 @@ class SP_Ajax {
             wp_send_json_error(array('message' => 'يجب تسجيل الدخول'));
         }
 
-        $player_id = sanitize_text_field($_POST['player_id'] ?? '');
-        $device_type = sanitize_text_field($_POST['device_type'] ?? 'web');
-        $browser = sanitize_text_field($_POST['browser'] ?? '');
+        // Not sanitize_text_field(): an endpoint is a URL with a long opaque token,
+        // and the keys are base64url. Both are validated strictly by SP_WebPush.
+        $subscription = array(
+            'endpoint' => esc_url_raw(trim(wp_unslash($_POST['endpoint'] ?? '')), array('https')),
+            'p256dh'   => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', (string) wp_unslash($_POST['p256dh'] ?? '')),
+            'auth'     => preg_replace('/[^A-Za-z0-9_\-+\/=]/', '', (string) wp_unslash($_POST['auth'] ?? '')),
+        );
+        $device_type = sanitize_key($_POST['device_type'] ?? 'web');
+        $browser = sanitize_text_field(wp_unslash($_POST['browser'] ?? ''));
 
-        if (empty($player_id)) {
-            wp_send_json_error(array('message' => 'Missing player ID'));
+        if (empty($subscription['endpoint']) || empty($subscription['p256dh']) || empty($subscription['auth'])) {
+            wp_send_json_error(array('message' => 'بيانات الاشتراك ناقصة'));
         }
 
+        // A subscribe is cheap for the browser and costs us a real push: slow down a loop.
+        $throttle_key = 'sp_push_sub_' . $user_id;
+        $recent = (int) get_transient($throttle_key);
+        if ($recent >= 20) {
+            wp_send_json_error(array('message' => 'محاولات كثيرة. حاول بعد قليل.'));
+        }
+        set_transient($throttle_key, $recent + 1, 10 * MINUTE_IN_SECONDS);
+
         $notifications = SP_Notifications::get_instance();
-        $result = $notifications->register_subscriber($user_id, $player_id, $device_type, $browser);
+        $result = $notifications->register_subscriber($user_id, $subscription, $device_type, $browser);
 
         if (is_wp_error($result)) {
-            wp_send_json_error(array('message' => $result->get_error_message()));
+            wp_send_json_error(array('message' => $result->get_error_message(), 'code' => $result->get_error_code()));
         }
 
         wp_send_json_success($result);
     }
 
     /**
-     * Handle push notification unsubscription
+     * Turn off this browser's subscription. Only the member's own.
      */
     public function ajax_push_unsubscribe() {
-        if (!wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
             wp_send_json_error(array('message' => 'خطأ في التحقق'));
         }
 
-        $player_id = sanitize_text_field($_POST['player_id'] ?? '');
-        if (empty($player_id)) {
-            wp_send_json_error(array('message' => 'Missing player ID'));
+        $user_id = get_current_user_id();
+        if (!$user_id) {
+            wp_send_json_error(array('message' => 'يجب تسجيل الدخول'));
         }
 
-        $notifications = SP_Notifications::get_instance();
-        $notifications->unsubscribe($player_id);
+        $endpoint = esc_url_raw(trim(wp_unslash($_POST['endpoint'] ?? '')), array('https'));
+        if (empty($endpoint)) {
+            wp_send_json_error(array('message' => 'بيانات الاشتراك ناقصة'));
+        }
+
+        SP_Notifications::get_instance()->unsubscribe($endpoint, $user_id);
 
         wp_send_json_success(array('message' => 'تم إلغاء الاشتراك'));
+    }
+
+    /**
+     * Send a test push to the current member's own devices.
+     */
+    public function ajax_push_test_self() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
+            wp_send_json_error(array('message' => 'خطأ في التحقق'));
+        }
+
+        $user_id = get_current_user_id();
+        if (!$user_id) {
+            wp_send_json_error(array('message' => 'يجب تسجيل الدخول'));
+        }
+
+        $throttle_key = 'sp_push_test_' . $user_id;
+        if (get_transient($throttle_key)) {
+            wp_send_json_error(array('message' => 'انتظر لحظات قبل إعادة المحاولة'));
+        }
+        set_transient($throttle_key, 1, 15);
+
+        $result = SP_Notifications::get_instance()->send_test_to_user($user_id);
+
+        if (is_wp_error($result)) {
+            wp_send_json_error(array('message' => $result->get_error_message()));
+        }
+
+        wp_send_json_success(array('message' => 'تم إرسال إشعار تجريبي ✅', 'recipients' => $result['recipients']));
     }
 
     /**
@@ -2244,7 +2335,7 @@ class SP_Ajax {
     }
 
     /**
-     * Test OneSignal connection (Admin only)
+     * Check the native push setup (Admin only)
      */
     public function ajax_push_test() {
         if (!wp_verify_nonce($_POST['nonce'], 'sp_nonce')) {
@@ -2501,6 +2592,30 @@ class SP_Ajax {
         } else {
             wp_send_json_error($result);
         }
+    }
+
+    /**
+     * Open a feast gift (Christmas / New Year). Once per member.
+     */
+    public function ajax_claim_seasonal_gift() {
+        if (!wp_verify_nonce($_POST['nonce'] ?? '', 'sp_nonce')) {
+            wp_send_json_error(array('message' => __('خطأ في التحقق', 'saint-porphyrius')));
+        }
+
+        if (!is_user_logged_in()) {
+            wp_send_json_error(array('message' => __('يجب تسجيل الدخول أولاً', 'saint-porphyrius')));
+        }
+
+        $result = SP_Seasonal::get_instance()->claim_gift(
+            get_current_user_id(),
+            sanitize_key($_POST['gift'] ?? '')
+        );
+
+        if (is_wp_error($result)) {
+            wp_send_json_error(array('message' => $result->get_error_message(), 'code' => $result->get_error_code()));
+        }
+
+        wp_send_json_success($result);
     }
 
     /**

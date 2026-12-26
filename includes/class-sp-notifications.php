@@ -1,7 +1,10 @@
 <?php
 /**
- * Saint Porphyrius - Push Notifications Handler (OneSignal)
- * Full integration with OneSignal for web push notifications
+ * Saint Porphyrius - Push Notifications Handler
+ *
+ * Native Web Push: subscriptions are stored in our own table and messages go
+ * straight to the browsers' push services through SP_WebPush. No third-party
+ * provider is involved.
  */
 
 if (!defined('ABSPATH')) {
@@ -13,12 +16,20 @@ class SP_Notifications {
     /** Give up on a queued push after this many failed sends. */
     const MAX_PUSH_ATTEMPTS = 3;
 
+    /** Subscriptions messaged per parallel batch. */
+    const SEND_CHUNK = 100;
+
+    /** Seconds one cron run may spend sending before it hands the rest to the next run. */
+    const DRAIN_TIME_BUDGET = 20;
+
+    /** Seconds an admin's "send now" may spend before the remainder is queued. */
+    const INLINE_TIME_BUDGET = 15;
+
     private static $instance = null;
     private $subscribers_table;
     private $log_table;
     private $inbox_table;
     private $queue_table;
-    private $api_url = 'https://api.onesignal.com';
 
     /**
      * Open notification batch, or null when not batching.
@@ -35,7 +46,7 @@ class SP_Notifications {
 
     private function __construct() {
         global $wpdb;
-        $this->subscribers_table = $wpdb->prefix . 'sp_push_subscribers';
+        $this->subscribers_table = $wpdb->prefix . 'sp_webpush_subscriptions';
         $this->log_table = $wpdb->prefix . 'sp_push_notifications_log';
         $this->inbox_table = $wpdb->prefix . 'sp_user_notifications';
         $this->queue_table = $wpdb->prefix . 'sp_push_queue';
@@ -49,7 +60,7 @@ class SP_Notifications {
      */
     private function init_auto_triggers() {
         // Auto-triggers ALWAYS register for inbox notifications.
-        // The OneSignal push part is conditioned inside each handler.
+        // The push part is conditioned inside each handler.
         add_action('sp_event_created',  array($this, 'notify_new_event'),        10, 1);
         add_action('sp_user_approved',  array($this, 'notify_user_approved'),     10, 1);
         add_action('sp_quiz_published', array($this, 'notify_new_quiz'),          10, 1);
@@ -75,10 +86,7 @@ class SP_Notifications {
     public function get_settings() {
         $defaults = array(
             'enabled' => 0,
-            'app_id' => '',
-            'api_key' => '',
-            'safari_web_id' => '',
-            'subscription_points' => 10,
+            'subscription_points' => 100,
             'subscription_points_enabled' => 1,
             'auto_new_event' => 1,
             'auto_registration_approved' => 1,
@@ -106,9 +114,8 @@ class SP_Notifications {
         
         // Sanitize
         $settings['enabled'] = !empty($settings['enabled']) ? 1 : 0;
-        $settings['app_id'] = sanitize_text_field($settings['app_id']);
-        $settings['api_key'] = sanitize_text_field($settings['api_key']);
-        $settings['safari_web_id'] = sanitize_text_field($settings['safari_web_id']);
+        // The retired OneSignal credentials (app_id, api_key) are deliberately left in
+        // the option untouched: nothing reads them, but a rollback to 6.10 would.
         $settings['subscription_points'] = absint($settings['subscription_points']);
         $settings['subscription_points_enabled'] = !empty($settings['subscription_points_enabled']) ? 1 : 0;
         $settings['auto_new_event'] = !empty($settings['auto_new_event']) ? 1 : 0;
@@ -128,153 +135,203 @@ class SP_Notifications {
     }
     
     /**
-     * Check if OneSignal is properly configured
+     * Is native push usable? Needs the switch on, OpenSSL with P-256, and our VAPID keys.
      */
     public function is_configured() {
         $settings = $this->get_settings();
-        return !empty($settings['enabled']) && !empty($settings['app_id']) && !empty($settings['api_key']);
+        if (empty($settings['enabled']) || !class_exists('SP_WebPush') || !SP_WebPush::is_supported()) {
+            return false;
+        }
+        return (bool) SP_WebPush::get_keys(true);
     }
-    
+
     // ==========================================
     // SUBSCRIBER MANAGEMENT
     // ==========================================
-    
+
     /**
-     * Register a push subscriber
+     * Store a browser's push subscription.
+     *
+     * The 100-point bonus is only paid once a push service has actually accepted
+     * a message for this subscription: the endpoint and keys come from the client,
+     * so "the browser said it subscribed" is not proof of anything.
+     *
+     * @param int   $user_id
+     * @param array $subscription endpoint, p256dh, auth (as PushSubscription.toJSON() gives them)
      */
-    public function register_subscriber($user_id, $player_id, $device_type = 'web', $browser = '') {
+    public function register_subscriber($user_id, $subscription, $device_type = 'web', $browser = '') {
         global $wpdb;
-        
-        if (empty($player_id)) {
-            return new WP_Error('missing_player_id', 'Player ID is required');
+
+        $user_id  = absint($user_id);
+        $endpoint = isset($subscription['endpoint']) ? trim((string) $subscription['endpoint']) : '';
+        $p256dh   = isset($subscription['p256dh']) ? trim((string) $subscription['p256dh']) : '';
+        $auth     = isset($subscription['auth']) ? trim((string) $subscription['auth']) : '';
+
+        if (!$user_id) {
+            return new WP_Error('no_user', 'User is required');
         }
-        
-        // Check if this player_id already exists
+        if (!$this->is_configured()) {
+            return new WP_Error('not_configured', 'Push notifications are not enabled');
+        }
+
+        $valid = SP_WebPush::validate_subscription($endpoint, $p256dh, $auth);
+        if (is_wp_error($valid)) {
+            return $valid;
+        }
+
+        $hash = hash('sha256', $endpoint);
+        $now  = current_time('mysql');
+        $device_type = substr(sanitize_key($device_type), 0, 20);
+        $browser     = substr(sanitize_text_field($browser), 0, 50);
+
         $existing = $wpdb->get_row($wpdb->prepare(
-            "SELECT * FROM {$this->subscribers_table} WHERE onesignal_player_id = %s",
-            $player_id
+            "SELECT id, user_id, is_active FROM {$this->subscribers_table} WHERE endpoint_hash = %s",
+            $hash
         ));
-        
+
         if ($existing) {
-            // Update existing
             $wpdb->update(
                 $this->subscribers_table,
                 array(
-                    'user_id' => $user_id,
-                    'last_active' => current_time('mysql'),
-                    'is_active' => 1,
+                    'user_id'     => $user_id,
+                    'p256dh'      => $p256dh,
+                    'auth'        => $auth,
                     'device_type' => $device_type,
-                    'browser' => $browser,
+                    'browser'     => $browser,
+                    'last_active' => $now,
+                    'is_active'   => 1,
+                    'fail_count'  => 0,
                 ),
-                array('onesignal_player_id' => $player_id),
-                array('%d', '%s', '%d', '%s', '%s'),
-                array('%s')
-            );
-            
-            return array(
-                'success' => true,
-                'is_new' => false,
-                'subscriber_id' => $existing->id,
-            );
-        }
-        
-        // Insert new subscriber
-        $wpdb->insert(
-            $this->subscribers_table,
-            array(
-                'user_id' => $user_id,
-                'onesignal_player_id' => $player_id,
-                'device_type' => $device_type,
-                'browser' => $browser,
-                'subscribed_at' => current_time('mysql'),
-                'last_active' => current_time('mysql'),
-                'is_active' => 1,
-                'points_awarded' => 0,
-            ),
-            array('%d', '%s', '%s', '%s', '%s', '%s', '%d', '%d')
-        );
-        
-        $subscriber_id = $wpdb->insert_id;
-        
-        // Award subscription points
-        $points_result = $this->award_subscription_points($user_id, $subscriber_id);
-        
-        // Send welcome notification
-        $settings = $this->get_settings();
-        if (!empty($settings['welcome_message_enabled'])) {
-            $this->send_to_player($player_id, $settings['welcome_title'], $settings['welcome_message'], home_url('/app/dashboard'));
-        }
-        
-        return array(
-            'success' => true,
-            'is_new' => true,
-            'subscriber_id' => $subscriber_id,
-            'points_awarded' => $points_result,
-        );
-    }
-    
-    /**
-     * Unsubscribe a player
-     */
-    public function unsubscribe($player_id) {
-        global $wpdb;
-        
-        return $wpdb->update(
-            $this->subscribers_table,
-            array('is_active' => 0),
-            array('onesignal_player_id' => $player_id),
-            array('%d'),
-            array('%s')
-        );
-    }
-    
-    /**
-     * Award points for push notification subscription
-     */
-    private function award_subscription_points($user_id, $subscriber_id) {
-        $settings = $this->get_settings();
-        
-        if (empty($settings['subscription_points_enabled']) || $settings['subscription_points'] <= 0) {
-            return false;
-        }
-        
-        global $wpdb;
-        
-        // Check if this user already got points for subscribing
-        $already_awarded = $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(*) FROM {$this->subscribers_table} WHERE user_id = %d AND points_awarded = 1",
-            $user_id
-        ));
-        
-        if ($already_awarded > 0) {
-            return false;
-        }
-        
-        // Award points
-        $points_handler = SP_Points::get_instance();
-        $result = $points_handler->add(
-            $user_id,
-            $settings['subscription_points'],
-            'reward',
-            null,
-            'ابن/بنت برفوريوس! مكافأة تفعيل الإشعارات — خليك متابع! 🔔',
-            SP_Points::make_dedupe_key('push_subscribe', $user_id)
-        );
-        
-        if (!is_wp_error($result)) {
-            // Mark as awarded
-            $wpdb->update(
-                $this->subscribers_table,
-                array('points_awarded' => 1),
-                array('id' => $subscriber_id),
-                array('%d'),
+                array('id' => $existing->id),
+                array('%d', '%s', '%s', '%s', '%s', '%s', '%d', '%d'),
                 array('%d')
             );
-            
-            return $settings['subscription_points'];
+            $subscriber_id = (int) $existing->id;
+            $is_new = false;
+        } else {
+            // INSERT IGNORE: two tabs registering the same endpoint at once must not error.
+            $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO {$this->subscribers_table}
+                    (user_id, endpoint, endpoint_hash, p256dh, auth, device_type, browser, subscribed_at, last_active, fail_count, is_active)
+                 VALUES (%d, %s, %s, %s, %s, %s, %s, %s, %s, 0, 1)",
+                $user_id, $endpoint, $hash, $p256dh, $auth, $device_type, $browser, $now, $now
+            ));
+            $inserted = (int) $wpdb->rows_affected;
+            $subscriber_id = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT id FROM {$this->subscribers_table} WHERE endpoint_hash = %s",
+                $hash
+            ));
+            if (!$subscriber_id) {
+                return new WP_Error('db_error', 'Could not save the subscription');
+            }
+            $is_new = $inserted > 0;
         }
-        
-        return false;
+
+        $settings     = $this->get_settings();
+        $bonus_due    = $this->is_subscription_bonus_due($user_id);
+        $send_welcome = $is_new && !empty($settings['welcome_message_enabled']);
+        $points       = false;
+        $delivered    = null;
+
+        // One real push, used both as the welcome and as the delivery proof.
+        if ($send_welcome || $bonus_due) {
+            if (!empty($settings['welcome_message_enabled']) && $settings['welcome_title'] !== '') {
+                $title   = $settings['welcome_title'];
+                $message = $settings['welcome_message'];
+            } else {
+                $title   = __('تم تفعيل الإشعارات ✅', 'saint-porphyrius');
+                $message = __('هيوصلك كل جديد عن أسرتك هنا.', 'saint-porphyrius');
+            }
+
+            $outcome = $this->deliver(
+                array((object) array('id' => $subscriber_id, 'endpoint' => $endpoint, 'p256dh' => $p256dh, 'auth' => $auth)),
+                $title,
+                $message,
+                home_url('/app/dashboard'),
+                array('urgency' => 'high', 'tag' => 'sp-welcome', 'timeout' => 10)
+            );
+            $delivered = $outcome['sent'] > 0;
+
+            if ($delivered && $bonus_due) {
+                $points = $this->award_subscription_points($user_id);
+            }
+        }
+
+        return array(
+            'success'        => true,
+            'is_new'         => $is_new,
+            'subscriber_id'  => $subscriber_id,
+            'delivered'      => $delivered,
+            'points_awarded' => $points,
+        );
+    }
+
+    /**
+     * Deactivate a subscription. With $user_id, only that user's own subscription.
+     */
+    public function unsubscribe($endpoint, $user_id = null) {
+        global $wpdb;
+
+        $hash = hash('sha256', trim((string) $endpoint));
+
+        if ($user_id !== null) {
+            return $wpdb->query($wpdb->prepare(
+                "UPDATE {$this->subscribers_table} SET is_active = 0 WHERE endpoint_hash = %s AND user_id = %d",
+                $hash,
+                absint($user_id)
+            ));
+        }
+
+        return $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->subscribers_table} SET is_active = 0 WHERE endpoint_hash = %s",
+            $hash
+        ));
+    }
+
+    /**
+     * Has this member still got the one-time subscription bonus coming?
+     */
+    public function is_subscription_bonus_due($user_id) {
+        $settings = $this->get_settings();
+        if (empty($settings['subscription_points_enabled']) || (int) $settings['subscription_points'] <= 0) {
+            return false;
+        }
+        return !get_user_meta($user_id, 'sp_push_bonus_awarded', true);
+    }
+
+    /**
+     * Pay the one-time bonus for turning notifications on.
+     *
+     * The dedupe key is new on purpose: members who were paid for the old
+     * OneSignal subscription are paid again for moving to native push.
+     *
+     * @return int|false Points actually credited by this call.
+     */
+    private function award_subscription_points($user_id) {
+        $settings = $this->get_settings();
+        $points   = (int) $settings['subscription_points'];
+
+        if (empty($settings['subscription_points_enabled']) || $points <= 0) {
+            return false;
+        }
+
+        $result = SP_Points::get_instance()->add(
+            $user_id,
+            $points,
+            'push_subscription',
+            null,
+            'ابن/بنت برفوريوس! مكافأة تفعيل الإشعارات — خليك متابع! 🔔',
+            SP_Points::make_dedupe_key('push_native_bonus', $user_id)
+        );
+
+        if (is_wp_error($result)) {
+            return false;
+        }
+
+        // Paid now, or already paid by an earlier request: either way it is settled.
+        update_user_meta($user_id, 'sp_push_bonus_awarded', current_time('mysql'));
+
+        return empty($result['duplicate']) ? $points : false;
     }
     
     /**
@@ -382,124 +439,249 @@ class SP_Notifications {
     }
     
     // ==========================================
-    // ONESIGNAL API CALLS
+    // NATIVE WEB PUSH DELIVERY
     // ==========================================
-    
+
     /**
-     * Send notification to ALL subscribers
-     * Uses "Subscribed Users" segment which is built-in to OneSignal
+     * Active subscriptions, in id order, starting after $after_id.
+     *
+     * @param array|null $user_ids Null means everybody.
+     */
+    private function get_subscription_rows($user_ids, $after_id = 0, $limit = 100) {
+        global $wpdb;
+
+        $where  = 'is_active = 1 AND id > %d';
+        $values = array((int) $after_id);
+
+        if (is_array($user_ids)) {
+            $user_ids = array_values(array_unique(array_filter(array_map('absint', $user_ids))));
+            if (empty($user_ids)) {
+                return array();
+            }
+            $where .= ' AND user_id IN (' . implode(',', array_fill(0, count($user_ids), '%d')) . ')';
+            $values = array_merge($values, $user_ids);
+        }
+
+        $values[] = max(1, (int) $limit);
+
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT id, user_id, endpoint, p256dh, auth
+             FROM {$this->subscribers_table}
+             WHERE $where
+             ORDER BY id ASC
+             LIMIT %d",
+            $values
+        ));
+    }
+
+    /**
+     * Push one message to a set of subscription rows and record what happened
+     * to each of them.
+     *
+     * @return array sent, failed, gone, transport_down, last_error
+     */
+    private function deliver($subs, $title, $message, $url = '', $options = array()) {
+        global $wpdb;
+
+        $outcome = array('sent' => 0, 'failed' => 0, 'gone' => 0, 'transport_down' => false, 'last_error' => '');
+
+        if (empty($subs)) {
+            return $outcome;
+        }
+
+        $payload = SP_WebPush::build_payload($title, $message, $url ? $url : home_url('/app/'), array(
+            'icon'  => SP_PLUGIN_URL . 'assets/icons/icon-192x192.png',
+            'badge' => SP_PLUGIN_URL . 'assets/icons/icon-72x72.png',
+            'tag'   => !empty($options['tag']) ? $options['tag'] : 'sp-' . substr(md5($title . '|' . $message), 0, 12),
+        ));
+
+        $send_options = array(
+            'ttl'     => isset($options['ttl']) ? (int) $options['ttl'] : 86400,
+            'urgency' => isset($options['urgency']) ? $options['urgency'] : 'normal',
+            'timeout' => isset($options['timeout']) ? (int) $options['timeout'] : 15,
+        );
+
+        $results = SP_WebPush::send_many($subs, $payload, $send_options);
+
+        // One immediate second try for answers that say "not now" rather than "no".
+        $by_id = array();
+        foreach ($subs as $sub) {
+            $by_id[$sub->id] = $sub;
+        }
+        $retry = array();
+        foreach ($results as $id => $res) {
+            if ($this->is_transient_status($res['status']) && isset($by_id[$id])) {
+                $retry[] = $by_id[$id];
+            }
+        }
+        if (!empty($retry) && count($retry) < count($subs)) {
+            usleep(400000);
+            $results = SP_WebPush::send_many($retry, $payload, $send_options) + $results;
+        }
+
+        $ok_ids = array();
+        $gone_ids = array();
+        $failed_ids = array();
+        $transient = 0;
+
+        foreach ($results as $id => $res) {
+            if (SP_WebPush::is_success($res['status'])) {
+                $ok_ids[] = (int) $id;
+            } elseif (SP_WebPush::is_gone($res['status'])) {
+                $gone_ids[] = (int) $id;
+            } else {
+                $failed_ids[] = (int) $id;
+                $outcome['last_error'] = $res['status'] . ' ' . $res['error'];
+                if ($this->is_transient_status($res['status'])) {
+                    $transient++;
+                }
+            }
+        }
+
+        $now = current_time('mysql');
+        if (!empty($ok_ids)) {
+            $wpdb->query($wpdb->prepare(
+                "UPDATE {$this->subscribers_table} SET last_active = %s, fail_count = 0 WHERE id IN (" . implode(',', $ok_ids) . ")",
+                $now
+            ));
+        }
+        if (!empty($gone_ids)) {
+            // The browser dropped this subscription (uninstalled, permission revoked, expired).
+            $wpdb->query("UPDATE {$this->subscribers_table} SET is_active = 0 WHERE id IN (" . implode(',', $gone_ids) . ")");
+        }
+        if (!empty($failed_ids)) {
+            $wpdb->query("UPDATE {$this->subscribers_table} SET fail_count = fail_count + 1 WHERE id IN (" . implode(',', $failed_ids) . ")");
+            $this->debug_log(count($failed_ids) . ' deliveries failed, last: ' . $outcome['last_error']);
+        }
+
+        $outcome['sent']   = count($ok_ids);
+        $outcome['gone']   = count($gone_ids);
+        $outcome['failed'] = count($failed_ids);
+        // Nothing got through and every failure was a network/5xx/429 one: the
+        // problem is on the wire, not with the subscriptions. Worth a later retry.
+        $outcome['transport_down'] = !$outcome['sent'] && !$outcome['gone'] && $transient > 0 && $transient === $outcome['failed'];
+
+        return $outcome;
+    }
+
+    private function is_transient_status($status) {
+        $status = (int) $status;
+        return $status === 0 || $status === 408 || $status === 429 || $status >= 500;
+    }
+
+    /**
+     * Send a notification to every subscriber, now.
+     *
+     * For the admin's manual "send": they are waiting to be told how many people
+     * it reached. If the list is too long to finish inside one request, what is
+     * left is handed to the queue so nobody is skipped.
      */
     public function send_to_all($title, $message, $url = '', $data = array(), $trigger_type = 'manual') {
-        $settings = $this->get_settings();
-        
         if (!$this->is_configured()) {
-            return new WP_Error('not_configured', 'OneSignal is not configured');
+            return new WP_Error('not_configured', 'Push notifications are not enabled');
         }
-        
-        // Use included_segments to target all subscribed users
-        // "Total Subscriptions" is OneSignal's default segment name
-        $payload = array(
-            'app_id' => $settings['app_id'],
-            'included_segments' => array('Total Subscriptions'),
-            'headings' => array('en' => $title),
-            'contents' => array('en' => $message),
-            'chrome_web_icon' => SP_PLUGIN_URL . 'assets/icons/icon-192x192.png',
-            'chrome_web_badge' => SP_PLUGIN_URL . 'assets/icons/icon-72x72.png',
-            'url' => $url ?: home_url('/app/'),
-        );
-        
-        // Add custom data if provided
-        if (!empty($data)) {
-            $payload['data'] = $data;
-        }
-        
-        $result = $this->api_request('notifications', $payload);
 
-        // Log the notification
-        $recipients = 0;
-        if (is_array($result) && isset($result['recipients'])) {
-            $recipients = (int) $result['recipients'];
-        }
-        
-        $this->log_notification($title, $message, $url, 'all', null, $result, $trigger_type);
-        
-        return $result;
-    }
-    
-    /**
-     * Send notification to specific user(s) by subscription IDs
-     */
-    public function send_to_players($player_ids, $title, $message, $url = '', $data = array()) {
-        $settings = $this->get_settings();
-        
-        if (!$this->is_configured()) {
-            return new WP_Error('not_configured', 'OneSignal is not configured');
-        }
-        
-        if (empty($player_ids)) {
-            return new WP_Error('no_targets', 'No subscription IDs provided');
-        }
-        
-        $this->debug_log('targeting ' . count((array) $player_ids) . ' subscriptions');
+        $deadline = microtime(true) + self::INLINE_TIME_BUDGET;
+        $cursor = 0;
+        $sent = 0;
+        $failed = 0;
+        $queued = false;
 
-        $payload = array(
-            'app_id' => $settings['app_id'],
-            'include_subscription_ids' => array_values((array) $player_ids),
-            'headings' => array('en' => $title),
-            'contents' => array('en' => $message),
-            'chrome_web_icon' => SP_PLUGIN_URL . 'assets/icons/icon-192x192.png',
-            'chrome_web_badge' => SP_PLUGIN_URL . 'assets/icons/icon-72x72.png',
-            'url' => $url ?: home_url('/app/'),
-        );
-        
-        if (!empty($data)) {
-            $payload['data'] = $data;
+        while (true) {
+            $subs = $this->get_subscription_rows(null, $cursor, self::SEND_CHUNK);
+            if (empty($subs)) {
+                break;
+            }
+
+            $outcome = $this->deliver($subs, $title, $message, $url);
+            $sent   += $outcome['sent'];
+            $failed += $outcome['failed'];
+            $last    = end($subs);
+            $cursor  = (int) $last->id;
+
+            if (count($subs) < self::SEND_CHUNK) {
+                break;
+            }
+
+            if (microtime(true) > $deadline) {
+                $this->enqueue_push('all', array(), $title, $message, $url, $trigger_type, array(
+                    'cursor_id'  => $cursor,
+                    'sent_count' => $sent,
+                    'fail_count' => $failed,
+                ));
+                $queued = true;
+                break;
+            }
         }
-        
-        return $this->api_request('notifications', $payload);
+
+        if (!$queued) {
+            $this->log_notification($title, $message, $url, 'all', null, $sent, $trigger_type);
+        }
+
+        return array('success' => true, 'recipients' => $sent, 'failed' => $failed, 'queued' => $queued);
     }
-    
+
     /**
-     * Send notification to a single player by player ID
-     */
-    public function send_to_player($player_id, $title, $message, $url = '') {
-        return $this->send_to_players(array($player_id), $title, $message, $url);
-    }
-    
-    /**
-     * Send notification to specific users (by WP user IDs)
+     * Send a notification to specific members (by WP user IDs), now.
      */
     public function send_to_users($user_ids, $title, $message, $url = '', $trigger_type = 'manual') {
-        global $wpdb;
-        
+        if (!$this->is_configured()) {
+            return new WP_Error('not_configured', 'Push notifications are not enabled');
+        }
+
+        $user_ids = array_values(array_unique(array_filter(array_map('absint', (array) $user_ids))));
         if (empty($user_ids)) {
             return new WP_Error('no_targets', 'No user IDs provided');
         }
-        
-        $user_ids = (array) $user_ids;
-        $placeholders = implode(',', array_fill(0, count($user_ids), '%d'));
-        
-        $player_ids = $wpdb->get_col($wpdb->prepare(
-            "SELECT onesignal_player_id FROM {$this->subscribers_table} WHERE user_id IN ($placeholders) AND is_active = 1",
-            $user_ids
-        ));
-        
-        if (empty($player_ids)) {
+
+        $subs = $this->get_subscription_rows($user_ids, 0, 2000);
+        if (empty($subs)) {
             return new WP_Error('no_subscribers', 'None of the target users are subscribed to push notifications');
         }
-        
-        $result = $this->send_to_players($player_ids, $title, $message, $url);
-        
-        // Log
-        $this->log_notification($title, $message, $url, 'specific_users', $user_ids, $result, $trigger_type);
-        
-        return $result;
+
+        $outcome = $this->deliver($subs, $title, $message, $url);
+
+        $this->log_notification($title, $message, $url, 'specific_users', $user_ids, $outcome['sent'], $trigger_type);
+
+        return array('success' => true, 'recipients' => $outcome['sent'], 'failed' => $outcome['failed']);
+    }
+
+    /**
+     * Send a test push to one member's own devices and report plainly what happened.
+     */
+    public function send_test_to_user($user_id) {
+        if (!$this->is_configured()) {
+            return new WP_Error('not_configured', __('الإشعارات غير مفعّلة', 'saint-porphyrius'));
+        }
+
+        $subs = $this->get_subscription_rows(array(absint($user_id)), 0, 50);
+        if (empty($subs)) {
+            return new WP_Error('no_subscribers', __('لا يوجد جهاز مشترك لهذا الحساب. فعّل الإشعارات من صفحة الملف الشخصي أولاً.', 'saint-porphyrius'));
+        }
+
+        $outcome = $this->deliver(
+            $subs,
+            __('🔔 إشعار تجريبي', 'saint-porphyrius'),
+            __('تمام! الإشعارات شغالة على جهازك.', 'saint-porphyrius'),
+            home_url('/app/notifications'),
+            array('urgency' => 'high', 'tag' => 'sp-test')
+        );
+
+        if (!$outcome['sent']) {
+            return new WP_Error('send_failed', sprintf(
+                /* translators: %s: push service error */
+                __('لم يتم التسليم: %s', 'saint-porphyrius'),
+                $outcome['gone'] ? __('الاشتراك منتهي على الجهاز', 'saint-porphyrius') : $outcome['last_error']
+            ));
+        }
+
+        return array('success' => true, 'recipients' => $outcome['sent'], 'devices' => count($subs));
     }
     
     // ================================================================ push queue
     //
     // Pushes used to be sent inline, from the request that triggered them: a
-    // wp_remote_post() to OneSignal with a 30-second timeout, reached from
+    // blocking HTTP call with a 30-second timeout, reached from
     // SP_Points::add(). Since process_event_points() calls add() once per attendance
     // record, completing a 200-member event fired up to 200 sequential blocking HTTP
     // calls -- which runs out of max_execution_time long before it finishes, leaving
@@ -512,11 +694,11 @@ class SP_Notifications {
      *
      * @param string $target  'all' or 'users'
      */
-    public function enqueue_push($target, $user_ids, $title, $message, $url = '', $trigger_type = 'manual') {
+    public function enqueue_push($target, $user_ids, $title, $message, $url = '', $trigger_type = 'manual', $resume = array()) {
         global $wpdb;
 
         if (!$this->is_configured()) {
-            return new WP_Error('not_configured', 'OneSignal is not configured');
+            return new WP_Error('not_configured', 'Push notifications are not enabled');
         }
 
         $user_ids = array_values(array_unique(array_filter(array_map('absint', (array) $user_ids))));
@@ -540,7 +722,24 @@ class SP_Notifications {
             array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')
         );
 
-        return $wpdb->insert_id;
+        $job_id = (int) $wpdb->insert_id;
+
+        // A send that ran out of time inline continues from where it stopped.
+        if ($job_id && !empty($resume)) {
+            $wpdb->update(
+                $this->queue_table,
+                array(
+                    'cursor_id'  => isset($resume['cursor_id']) ? (int) $resume['cursor_id'] : 0,
+                    'sent_count' => isset($resume['sent_count']) ? (int) $resume['sent_count'] : 0,
+                    'fail_count' => isset($resume['fail_count']) ? (int) $resume['fail_count'] : 0,
+                ),
+                array('id' => $job_id),
+                array('%d', '%d', '%d'),
+                array('%d')
+            );
+        }
+
+        return $job_id;
     }
 
     /**
@@ -565,6 +764,11 @@ class SP_Notifications {
      * Claims each job before sending, so two overlapping cron runs cannot send the
      * same notification twice. The claim is a conditional UPDATE -- if it reports
      * zero rows changed, another worker got there first and we skip it.
+     *
+     * A job is one message for many subscriptions, and native push is one HTTP
+     * request per subscription, so a job is worked through in chunks with a
+     * cursor. A broadcast too big for one run goes back to 'pending' with its
+     * cursor saved and carries on from there next minute.
      */
     public function drain_push_queue($limit = 20) {
         global $wpdb;
@@ -572,6 +776,11 @@ class SP_Notifications {
         if (!$this->is_configured()) {
             return 0;
         }
+
+        $deadline = microtime(true) + self::DRAIN_TIME_BUDGET;
+
+        $this->recover_stuck_jobs();
+        $this->maybe_prune_queue();
 
         $jobs = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->queue_table}
@@ -585,10 +794,15 @@ class SP_Notifications {
         $sent = 0;
 
         foreach ($jobs as $job) {
+            if (microtime(true) > $deadline) {
+                break;
+            }
+
             $claimed = $wpdb->query($wpdb->prepare(
                 "UPDATE {$this->queue_table}
-                 SET status = 'sending', attempts = attempts + 1
+                 SET status = 'sending', attempts = attempts + 1, claimed_at = %s
                  WHERE id = %d AND status = 'pending'",
+                current_time('mysql'),
                 $job->id
             ));
 
@@ -596,56 +810,161 @@ class SP_Notifications {
                 continue; // another worker took it
             }
 
-            $result = $this->deliver_queued_push($job);
-
-            if (is_wp_error($result)) {
-                $attempts = (int) $job->attempts + 1;
-
-                // Out of retries: park it as failed so it stops being picked up, and
-                // stays visible on the Performance tab instead of vanishing.
-                $wpdb->update(
-                    $this->queue_table,
-                    array(
-                        'status'     => ($attempts >= self::MAX_PUSH_ATTEMPTS) ? 'failed' : 'pending',
-                        'last_error' => substr($result->get_error_message(), 0, 500),
-                    ),
-                    array('id' => $job->id),
-                    array('%s', '%s'),
-                    array('%d')
-                );
-
-                continue;
+            if ($this->process_queue_job($job, $deadline) === 'sent') {
+                $sent++;
             }
-
-            $wpdb->update(
-                $this->queue_table,
-                array('status' => 'sent', 'sent_at' => current_time('mysql'), 'last_error' => null),
-                array('id' => $job->id),
-                array('%s', '%s', '%s'),
-                array('%d')
-            );
-
-            $sent++;
         }
 
         return $sent;
     }
 
     /**
-     * Actually talk to OneSignal for one queued job.
+     * Work one claimed job. Returns 'sent', 'partial' (more to do next run) or 'error'.
      */
-    private function deliver_queued_push($job) {
-        if ($job->target === 'all') {
-            return $this->send_to_all($job->title, $job->message, $job->url, array(), $job->trigger_type);
+    private function process_queue_job($job, $deadline) {
+        global $wpdb;
+
+        $cursor = isset($job->cursor_id) ? (int) $job->cursor_id : 0;
+        $sent   = isset($job->sent_count) ? (int) $job->sent_count : 0;
+        $failed = isset($job->fail_count) ? (int) $job->fail_count : 0;
+
+        $user_ids = null;
+        if ($job->target !== 'all') {
+            $user_ids = json_decode((string) $job->user_ids, true);
+            if (empty($user_ids) || !is_array($user_ids)) {
+                $wpdb->update(
+                    $this->queue_table,
+                    array('status' => 'failed', 'last_error' => 'Queued job has no recipients'),
+                    array('id' => $job->id),
+                    array('%s', '%s'),
+                    array('%d')
+                );
+                return 'error';
+            }
         }
 
-        $user_ids = json_decode($job->user_ids, true);
+        while (true) {
+            $subs = $this->get_subscription_rows($user_ids, $cursor, self::SEND_CHUNK);
+            if (empty($subs)) {
+                break;
+            }
 
-        if (empty($user_ids) || !is_array($user_ids)) {
-            return new WP_Error('no_targets', 'Queued job has no recipients');
+            $outcome = $this->deliver($subs, $job->title, $job->message, $job->url);
+
+            if ($outcome['transport_down']) {
+                // The push services could not be reached at all. Keep the cursor where
+                // it was and try the same chunk again later; give up after the cap so a
+                // dead job stays visible on the Performance tab instead of looping forever.
+                $attempts = (int) $job->attempts + 1;
+                $wpdb->update(
+                    $this->queue_table,
+                    array(
+                        'status'     => ($attempts >= self::MAX_PUSH_ATTEMPTS) ? 'failed' : 'pending',
+                        'last_error' => substr($outcome['last_error'], 0, 500),
+                        'cursor_id'  => $cursor,
+                        'sent_count' => $sent,
+                        'fail_count' => $failed,
+                    ),
+                    array('id' => $job->id),
+                    array('%s', '%s', '%d', '%d', '%d'),
+                    array('%d')
+                );
+                return 'error';
+            }
+
+            $sent   += $outcome['sent'];
+            $failed += $outcome['failed'];
+            $last    = end($subs);
+            $cursor  = (int) $last->id;
+
+            // Save progress after every chunk: if this process dies, the job resumes
+            // from here rather than messaging the first chunk a second time.
+            $wpdb->update(
+                $this->queue_table,
+                array(
+                    'cursor_id'  => $cursor,
+                    'sent_count' => $sent,
+                    'fail_count' => $failed,
+                    'claimed_at' => current_time('mysql'),
+                ),
+                array('id' => $job->id),
+                array('%d', '%d', '%d', '%s'),
+                array('%d')
+            );
+
+            if (count($subs) < self::SEND_CHUNK) {
+                break;
+            }
+
+            if (microtime(true) > $deadline) {
+                // Out of time but making progress: hand it back without spending an attempt.
+                $wpdb->query($wpdb->prepare(
+                    "UPDATE {$this->queue_table}
+                     SET status = 'pending', attempts = GREATEST(attempts, 1) - 1
+                     WHERE id = %d",
+                    $job->id
+                ));
+                return 'partial';
+            }
         }
 
-        return $this->send_to_users($user_ids, $job->title, $job->message, $job->url, $job->trigger_type);
+        // Finished. Nobody subscribed is not a failure -- there was simply no one to tell.
+        $wpdb->update(
+            $this->queue_table,
+            array('status' => 'sent', 'sent_at' => current_time('mysql'), 'last_error' => null),
+            array('id' => $job->id),
+            array('%s', '%s', '%s'),
+            array('%d')
+        );
+
+        $this->log_notification(
+            $job->title,
+            $job->message,
+            $job->url,
+            $job->target === 'all' ? 'all' : 'specific_users',
+            $user_ids,
+            $sent,
+            $job->trigger_type
+        );
+
+        return 'sent';
+    }
+
+    /**
+     * A worker that died mid-send leaves its job in 'sending' forever. Put those back.
+     */
+    private function recover_stuck_jobs() {
+        global $wpdb;
+
+        $cutoff = date('Y-m-d H:i:s', current_time('timestamp') - 10 * MINUTE_IN_SECONDS);
+
+        $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->queue_table}
+             SET status = IF(attempts >= %d, 'failed', 'pending'),
+                 last_error = IF(attempts >= %d, 'Worker stopped while sending', last_error)
+             WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < %s) AND created_at < %s",
+            self::MAX_PUSH_ATTEMPTS,
+            self::MAX_PUSH_ATTEMPTS,
+            $cutoff,
+            $cutoff
+        ));
+    }
+
+    /**
+     * Finished jobs are only useful for a while. Clear them out once a day.
+     */
+    private function maybe_prune_queue() {
+        global $wpdb;
+
+        if (get_transient('sp_push_queue_pruned')) {
+            return;
+        }
+        set_transient('sp_push_queue_pruned', 1, DAY_IN_SECONDS);
+
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$this->queue_table} WHERE status IN ('sent', 'failed') AND created_at < %s",
+            date('Y-m-d H:i:s', current_time('timestamp') - 30 * DAY_IN_SECONDS)
+        ));
     }
 
     // ---------------------------------------------------------------- batching
@@ -658,7 +977,7 @@ class SP_Notifications {
      * inbox rows as one statement and queues ONE push for everybody.
      *
      * The push body is necessarily generic -- 200 personalised bodies cannot be a single
-     * OneSignal request -- but the per-member detail is already in their inbox row and on
+     * queued job -- but the per-member detail is already in their inbox row and on
      * /app/points. The push is the nudge, not the record.
      */
     public function begin_batch() {
@@ -760,111 +1079,26 @@ class SP_Notifications {
     }
 
     /**
-     * Make API request to OneSignal
-     * Following exact format from: https://documentation.onesignal.com/reference/create-message
-     */
-    private function api_request($endpoint, $payload) {
-        $settings = $this->get_settings();
-        
-        // Build URL (remove any query params from endpoint for now, use base endpoint)
-        $base_endpoint = str_replace('?c=push', '', $endpoint);
-        $url = "{$this->api_url}/{$base_endpoint}";
-        
-        // Add target_channel to payload for push notifications
-        if (strpos($endpoint, 'notifications') !== false && !isset($payload['target_channel'])) {
-            $payload['target_channel'] = 'push';
-        }
-        
-        $json_body = wp_json_encode($payload);
-
-        $response = wp_remote_post($url, array(
-            'headers' => array(
-                'Content-Type' => 'application/json',
-                'Authorization' => 'Key ' . $settings['api_key'],
-            ),
-            'body' => $json_body,
-            'timeout' => 30,
-        ));
-
-        if (is_wp_error($response)) {
-            $this->debug_log('request failed: ' . $response->get_error_message());
-            return $response;
-        }
-
-        $raw_body = wp_remote_retrieve_body($response);
-        $code = wp_remote_retrieve_response_code($response);
-
-        $body = json_decode($raw_body, true);
-
-        // Check for specific errors
-        if ($code === 401) {
-            $this->debug_log('auth rejected (401)');
-            return new WP_Error('auth_error', 'Invalid API Key - check REST API Key in OneSignal Settings > Keys & IDs');
-        }
-
-        if ($code !== 200 && $code !== 201) {
-            $error_msg = isset($body['errors']) ? implode(', ', (array) $body['errors']) : ($raw_body ?: 'Unknown API error');
-            $this->debug_log('API error (' . $code . '): ' . $error_msg);
-            return new WP_Error('api_error', $error_msg);
-        }
-
-        return $body;
-    }
-
-    /**
-     * Diagnostic logging for the push integration.
+     * Diagnostic logging for push delivery.
      *
-     * This used to be a handful of unconditional error_log() calls that ran on *every*
-     * notification -- including one that wrote the full JSON payload (every recipient's
-     * message) and one that wrote the last four characters of the API key. On a busy
-     * event that is a lot of disk I/O and a lot of member data sitting in a log file
-     * nobody reads. Failures are still logged, but only under WP_DEBUG, and never the
-     * payload or the key.
+     * Only under WP_DEBUG, and never the payload, an endpoint or a key: on a busy
+     * event that would be a lot of disk I/O and a lot of member data sitting in a
+     * log file nobody reads.
      */
     private function debug_log($message) {
         if (defined('WP_DEBUG') && WP_DEBUG) {
-            error_log('SP OneSignal: ' . $message);
+            error_log('SP Push: ' . $message);
         }
     }
-    
-    /**
-     * Get notification delivery stats from OneSignal
-     */
-    public function get_notification_stats($notification_id) {
-        $settings = $this->get_settings();
-        
-        if (!$this->is_configured() || empty($notification_id)) {
-            return null;
-        }
-        
-        $response = wp_remote_get("{$this->api_url}/notifications/{$notification_id}?app_id={$settings['app_id']}", array(
-            'headers' => array(
-                'Authorization' => 'Key ' . $settings['api_key'],
-            ),
-            'timeout' => 15,
-        ));
-        
-        if (is_wp_error($response)) {
-            return null;
-        }
-        
-        return json_decode(wp_remote_retrieve_body($response), true);
-    }
-    
+
     /**
      * Log a sent notification
+     *
+     * @param int $sent_count Subscriptions the push services accepted it for.
      */
-    private function log_notification($title, $message, $url, $segment, $target_users, $api_result, $trigger_type = 'manual') {
+    private function log_notification($title, $message, $url, $segment, $target_users, $sent_count, $trigger_type = 'manual') {
         global $wpdb;
-        
-        $notification_id = null;
-        $sent_count = 0;
-        
-        if (is_array($api_result)) {
-            $notification_id = isset($api_result['id']) ? $api_result['id'] : null;
-            $sent_count = isset($api_result['recipients']) ? (int) $api_result['recipients'] : 0;
-        }
-        
+
         $wpdb->insert(
             $this->log_table,
             array(
@@ -873,15 +1107,14 @@ class SP_Notifications {
                 'url' => esc_url_raw($url),
                 'segment' => $segment,
                 'target_users' => $target_users ? wp_json_encode($target_users) : null,
-                'onesignal_notification_id' => $notification_id,
-                'sent_count' => $sent_count,
+                'sent_count' => (int) $sent_count,
                 'trigger_type' => $trigger_type,
                 'sent_by' => get_current_user_id(),
                 'sent_at' => current_time('mysql'),
             ),
-            array('%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%d', '%s')
+            array('%s', '%s', '%s', '%s', '%s', '%d', '%s', '%d', '%s')
         );
-        
+
         return $wpdb->insert_id;
     }
     
@@ -1234,6 +1467,14 @@ class SP_Notifications {
     // ==========================================
     
     /**
+     * Should this automatic trigger also push? (The inbox row is always written.)
+     */
+    private function is_auto_push_on($setting_key) {
+        $settings = $this->get_settings();
+        return !empty($settings[$setting_key]) && $this->is_configured();
+    }
+
+    /**
      * Notify about new event
      */
     public function notify_new_event($event) {
@@ -1257,7 +1498,7 @@ class SP_Notifications {
         ));
         
         // Send push notification
-        if ($this->is_configured()) {
+        if ($this->is_auto_push_on('auto_new_event')) {
             $this->queue_to_all($title, $message, $url, array(), 'auto_event');
         }
     }
@@ -1290,7 +1531,7 @@ class SP_Notifications {
         ));
         
         // Send push notification
-        if ($this->is_configured()) {
+        if ($this->is_auto_push_on('auto_registration_approved')) {
             $this->queue_to_users(array($user_id), $title, $message, $url, 'auto_registration');
         }
     }
@@ -1316,7 +1557,7 @@ class SP_Notifications {
         ));
         
         // Send push notification
-        if ($this->is_configured()) {
+        if ($this->is_auto_push_on('auto_new_quiz')) {
             $this->queue_to_all($title, $message, $url, array(), 'auto_quiz');
         }
     }
@@ -1438,9 +1679,10 @@ class SP_Notifications {
                 ));
                 
                 // Send push notification
+                // Queued: cron is already the one running this, and the queue
+                // writes the log row itself (it used to be logged twice).
                 if ($this->is_configured()) {
-                    $result = $this->send_to_all($title, $message, $url);
-                    $this->log_notification($title, $message, $url, 'all', null, $result, 'auto_event_reminder');
+                    $this->queue_to_all($title, $message, $url, array(), 'auto_event_reminder');
                 }
                 
                 // Mark reminder as sent
@@ -1532,7 +1774,7 @@ class SP_Notifications {
             }
         }
         
-        // Send push notification via OneSignal
+        // Send the push
         if (!$this->is_configured()) {
             // Return success even without push - inbox notification was created
             return array('success' => true, 'recipients' => 0, 'inbox_only' => true);
@@ -1551,56 +1793,34 @@ class SP_Notifications {
     }
     
     /**
-     * Test OneSignal connection by checking app config
-     * Note: This uses a simple API call to verify credentials
+     * Health check of the native push setup (nothing is sent).
      */
     public function test_connection() {
-        $settings = $this->get_settings();
-        
-        if (empty($settings['app_id']) || empty($settings['api_key'])) {
-            return new WP_Error('missing_credentials', 'App ID and API Key are required');
+        if (!class_exists('SP_WebPush') || !SP_WebPush::is_supported()) {
+            return new WP_Error('unsupported', __('السيرفر لا يدعم Web Push: يلزم امتداد OpenSSL مع منحنى P-256.', 'saint-porphyrius'));
         }
-        
-        error_log('SP OneSignal test_connection: Testing with App ID=' . substr($settings['app_id'], 0, 8) . '...');
-        
-        // Test by making a simple GET request to view notifications (limit 1)
-        $url = "{$this->api_url}/notifications?app_id={$settings['app_id']}&limit=1";
-        
-        $response = wp_remote_get($url, array(
-            'headers' => array(
-                'Authorization' => 'Key ' . $settings['api_key'],
-            ),
-            'timeout' => 15,
-        ));
-        
-        if (is_wp_error($response)) {
-            error_log('SP OneSignal test_connection WP Error: ' . $response->get_error_message());
-            return $response;
+
+        $keys = SP_WebPush::get_keys(true);
+        if (!$keys) {
+            return new WP_Error('no_keys', __('تعذّر إنشاء مفاتيح VAPID.', 'saint-porphyrius'));
         }
-        
-        $code = wp_remote_retrieve_response_code($response);
-        $raw_body = wp_remote_retrieve_body($response);
-        
-        error_log('SP OneSignal test_connection Response Code: ' . $code);
-        error_log('SP OneSignal test_connection Response: ' . $raw_body);
-        
-        if ($code === 200) {
-            $body = json_decode($raw_body, true);
-            return array(
-                'success' => true,
-                'app_id' => $settings['app_id'],
-                'total_notifications' => isset($body['total_count']) ? (int) $body['total_count'] : 0,
-                'message' => 'Connection successful! API Key is valid.',
-            );
+
+        // Prove the stored pair still works by signing with it.
+        $jwt = SP_WebPush::sign_jwt(array('aud' => home_url(), 'exp' => time() + 60), $keys['private_pem']);
+        if (is_wp_error($jwt)) {
+            return $jwt;
         }
-        
-        if ($code === 401) {
-            return new WP_Error('auth_failed', 'API Key is invalid. Please check your REST API Key from OneSignal Settings > Keys & IDs.');
-        }
-        
-        return new WP_Error('connection_failed', 'Connection failed with code ' . $code . ': ' . $raw_body);
+
+        return array(
+            'success'     => true,
+            'public_key'  => $keys['public'],
+            'subscribers' => $this->get_subscriber_count(true),
+            'https'       => is_ssl(),
+            'message'     => __('الإشعارات الأصلية جاهزة ✅', 'saint-porphyrius'),
+        );
     }
 }
 
 // Initialize
 SP_Notifications::get_instance();
+

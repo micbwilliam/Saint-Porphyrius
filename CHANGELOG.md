@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.11.0] - 2026-12-26
+
+### Added
+
+#### 🔔 Native push notifications — OneSignal is gone
+
+Push no longer goes through any third-party provider. The plugin now speaks the Web Push protocol itself, in pure PHP with nothing but the `openssl` and `curl` extensions: VAPID (RFC 8292, ES256) for identification and RFC 8291 `aes128gcm` for the encrypted payload, sent straight to the browser vendors' push services (Google, Mozilla, Microsoft, Apple). No SDK is loaded in the page, no account or API key is needed, and nothing about members leaves the site.
+
+- **Works on iPhone too.** iOS only allows web push from an app added to the Home Screen, so an iPhone member browsing in Safari is shown the three steps to install it; inside the installed app the permission request is made directly from the tap, as Safari requires.
+- **+100 points for subscribing, once per member** — including members who were rewarded under the old system. The bonus is paid only after a push service has accepted a real notification for that device, so a made-up subscription earns nothing.
+- **Everyone has to subscribe again** — a OneSignal subscription cannot be converted. Members who had already allowed notifications are moved over silently on their next visit, with no prompt; the old OneSignal worker and its local data are removed from their browser at the same time.
+- **Subscriptions are per device** (`sp_webpush_subscriptions`), validated on the way in: https only, and only to known push-service hosts, so the server can never be pointed at an arbitrary address. A member can only remove their own subscription — the previous endpoint had no ownership check.
+- **The send queue now works in chunks** with a cursor and a time budget, so a broadcast to any number of devices is spread over cron runs instead of one long request. Devices that have gone away (404/410) are switched off automatically; a busy or failing push service is retried; a job interrupted mid-run is picked up again; a broadcast with no subscribers is recorded as sent rather than failed.
+- **Profile**: the notification switch gained a "send me a test notification" button. **Admin → Notifications**: the OneSignal keys and setup guide are replaced by a status card, a system check and a test button.
+- The automatic-notification switches for new events, approved registrations and new quizzes were stored but never read; they are honoured now. Event reminders were logged twice; fixed.
+
+#### 🎄 Christmas & New Year season, with a switch
+
+**Admin → الأعياد والهدايا** has one big button that turns the festive design on and off. On: red-and-evergreen colours, a string of lights under the header, snow caps, a greeting banner and gently falling snow (lightweight, paused in the background, and off for anyone who asked their device to reduce motion). Off: the app looks exactly as it did before — the festive stylesheet is not even loaded. Snow and the banner have their own switches, and the banner text is editable.
+
+#### 🎁 Two gifts of 100 points
+
+A New Year gift (31 Dec – 6 Jan) and a Christmas gift (6 – 14 Jan), each a gift box on the home screen that the member taps to open — confetti, and 100 points credited. Each gift can be opened once per member; titles, messages, points and dates are editable, and the page shows how many members have opened each. A gift that opens within two weeks is shown locked with its date. When a gift opens, every member gets one notification about it. Gifts are independent of the design switch. Admins are not part of the points economy and cannot claim.
+
+#### ✨ Points-free members
+
+Admins can mark chosen members as points-free from **Admin → Members** (a toggle on each card, a badge, and a filter). A points-free member can book a bus seat and submit an excuse without having the points and without anything being deducted, and pays no fee when sharing points. Points they give to someone else are still taken from their balance — otherwise they would be an unlimited source of points for others — and penalties still apply. They remain on the leaderboard.
+
+### Removed
+
+- The OneSignal SDK, its init script and its settings fields. The stored OneSignal credentials are left untouched in the database, and `/OneSignalSDKWorker.js` now answers with a worker that unregisters itself.
+
 ## [6.10.1] - 2026-07-28
 
 ### Fixed

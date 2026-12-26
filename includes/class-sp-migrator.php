@@ -641,9 +641,19 @@ class SP_Migrator {
                 'migration' => '2026_07_15_000003_create_push_queue_table',
                 'columns' => array(
                     'id', 'title', 'message', 'url', 'target', 'user_ids', 'trigger_type',
-                    'status', 'attempts', 'last_error', 'created_at', 'sent_at'
+                    'status', 'attempts', 'last_error', 'created_at', 'sent_at',
+                    'cursor_id', 'sent_count', 'fail_count', 'claimed_at'
                 ),
                 'description' => 'Outgoing push notification queue',
+            ),
+            'sp_webpush_subscriptions' => array(
+                'table' => $prefix . 'sp_webpush_subscriptions',
+                'migration' => '2026_12_26_000001_create_webpush_subscriptions_table',
+                'columns' => array(
+                    'id', 'user_id', 'endpoint', 'endpoint_hash', 'p256dh', 'auth', 'device_type',
+                    'browser', 'subscribed_at', 'last_active', 'fail_count', 'is_active'
+                ),
+                'description' => 'Native Web Push subscriptions',
             ),
 
             // The lesson-preparation tables were never listed here, so the DB-health tab
@@ -996,6 +1006,8 @@ class SP_Migrator {
             'sp_lesson_preparations' => '2026_05_13_000001_create_lesson_prep_tables',
             'sp_lesson_prep_config' => '2026_05_13_000001_create_lesson_prep_tables',
             'sp_lesson_ai_log' => '2026_05_13_000001_create_lesson_prep_tables',
+            'sp_push_queue' => '2026_07_15_000003_create_push_queue_table',
+            'sp_webpush_subscriptions' => '2026_12_26_000001_create_webpush_subscriptions_table',
         );
         
         // Check for missing tables
@@ -1040,6 +1052,12 @@ class SP_Migrator {
                     }
                 }
                 
+                if ($key === 'sp_push_queue') {
+                    if (count(array_intersect($missing, array('cursor_id', 'sent_count', 'fail_count', 'claimed_at'))) > 0) {
+                        $migrations_to_run[] = '2026_12_26_000002_add_push_queue_cursor';
+                    }
+                }
+
                 if ($key === 'sp_pending_users') {
                     $extended_fields = array('gender', 'birth_date', 'whatsapp_number', 'whatsapp_same_as_phone',
                         'address_area', 'address_street', 'address_building', 'address_floor', 

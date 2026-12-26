@@ -1081,7 +1081,7 @@ class SP_Admin {
         <div class="sp-admin-card" style="margin-bottom: 24px; <?php echo $queue_stuck ? 'border-left: 4px solid #ffb900;' : ''; ?>">
             <h2><?php _e('Push notification queue', 'saint-porphyrius'); ?></h2>
             <p style="opacity: 0.8;">
-                <?php _e('Notifications are queued by the request that triggers them and sent from cron, so nobody waits on OneSignal. If pushes stop arriving, look here first.', 'saint-porphyrius'); ?>
+                <?php _e('Notifications are queued by the request that triggers them and sent from cron, so nobody waits on the push services. If pushes stop arriving, look here first.', 'saint-porphyrius'); ?>
             </p>
 
             <div class="sp-admin-stats" style="margin-bottom: 16px;">

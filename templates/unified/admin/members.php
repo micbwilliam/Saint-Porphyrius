@@ -22,7 +22,20 @@ if ($search) {
     $args['search_columns'] = array('user_login', 'user_email', 'display_name');
 }
 
+// "Points-free" filter: members the admin lets book and act without needing points.
+$filter = isset($_GET['filter']) ? sanitize_key($_GET['filter']) : '';
+if ($filter === 'exempt') {
+    $args['meta_key'] = SP_Points::EXEMPT_META;
+    $args['meta_value'] = '1';
+}
+
 $members = get_users($args);
+$exempt_count = count(get_users(array(
+    'role__in' => array('sp_member', 'sp_church_admin'),
+    'meta_key' => SP_Points::EXEMPT_META,
+    'meta_value' => '1',
+    'fields' => 'ID',
+)));
 $points_handler = SP_Points::get_instance();
 $forbidden_handler = SP_Forbidden::get_instance();
 
@@ -54,7 +67,27 @@ $gender_labels = array('male' => 'ذكر', 'female' => 'أنثى');
             <input type="text" name="search" value="<?php echo esc_attr($search); ?>" 
                    placeholder="<?php _e('بحث عن عضو...', 'saint-porphyrius'); ?>" class="sp-search-input">
         </div>
+        <?php if ($filter === 'exempt'): ?><input type="hidden" name="filter" value="exempt"><?php endif; ?>
     </form>
+
+    <!-- Points-free members -->
+    <div class="sp-admin-card" style="margin-bottom: var(--sp-space-md); background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%); border: 1px solid #FCD34D;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-sm); flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 200px;">
+                <strong style="color: #92400E;">✨ <?php _e('أعضاء بدون نقاط', 'saint-porphyrius'); ?></strong>
+                <p style="margin: 4px 0 0; font-size: 0.8rem; color: #92400E; line-height: 1.7;">
+                    <?php _e('العضو المختار يحجز الباص ويقدّم الاعتذارات بدون رسوم وبدون شرط الرصيد. اضغط «بدون نقاط» على بطاقة العضو.', 'saint-porphyrius'); ?>
+                </p>
+            </div>
+            <?php if ($filter === 'exempt'): ?>
+                <a href="<?php echo esc_url(home_url('/app/admin/members')); ?>" class="sp-btn sp-btn-outline sp-btn-sm"><?php _e('عرض الكل', 'saint-porphyrius'); ?></a>
+            <?php else: ?>
+                <a href="<?php echo esc_url(home_url('/app/admin/members?filter=exempt')); ?>" class="sp-btn sp-btn-outline sp-btn-sm">
+                    <?php printf(esc_html__('المختارون (%s)', 'saint-porphyrius'), '<span id="sp-exempt-count">' . (int) $exempt_count . '</span>'); ?>
+                </a>
+            <?php endif; ?>
+        </div>
+    </div>
 
     <!-- Members Count -->
     <div class="sp-admin-count">
@@ -81,6 +114,7 @@ $gender_labels = array('male' => 'ذكر', 'female' => 'أنثى');
                 $address_area = get_user_meta($member->ID, 'sp_address_area', true);
                 $address_maps = get_user_meta($member->ID, 'sp_address_maps_url', true);
                 $points = $points_handler->get_balance($member->ID);
+                $is_exempt = SP_Points::is_exempt($member->ID);
                 $last_login = get_user_meta($member->ID, 'sp_last_login', true);
                 
                 // Get forbidden status
@@ -100,6 +134,7 @@ $gender_labels = array('male' => 'ذكر', 'female' => 'أنثى');
                             <h4>
                                 <a href="<?php echo esc_url(sp_profile_url($member->ID)); ?>" class="sp-profile-link"><?php echo esc_html($full_name); ?></a>
                                 <span class="sp-member-gender"><?php echo $gender === 'male' ? '👨' : '👩'; ?></span>
+                                <span class="sp-exempt-badge" style="<?php echo $is_exempt ? '' : 'display: none;'; ?> font-size: 0.7rem; font-weight: 700; background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; border-radius: 999px; padding: 2px 8px; margin-right: 4px; white-space: nowrap;">✨ <?php _e('بدون نقاط', 'saint-porphyrius'); ?></span>
                             </h4>
                             <span class="sp-member-email"><?php echo esc_html($member->user_email); ?></span>
                         </div>
@@ -162,6 +197,9 @@ $gender_labels = array('male' => 'ذكر', 'female' => 'أنثى');
                         <a href="<?php echo home_url('/app/admin/points?user_id=' . $member->ID); ?>" class="sp-btn sp-btn-outline sp-btn-sm">
                             ⭐ <?php _e('النقاط', 'saint-porphyrius'); ?>
                         </a>
+                        <button type="button" class="sp-btn <?php echo $is_exempt ? 'sp-btn-primary' : 'sp-btn-outline'; ?> sp-btn-sm sp-exempt-toggle-btn" data-member-id="<?php echo esc_attr($member->ID); ?>" data-member-name="<?php echo esc_attr($full_name); ?>" data-exempt="<?php echo $is_exempt ? '1' : '0'; ?>">
+                            ✨ <span class="sp-exempt-toggle-label"><?php echo $is_exempt ? esc_html__('إلغاء «بدون نقاط»', 'saint-porphyrius') : esc_html__('بدون نقاط', 'saint-porphyrius'); ?></span>
+                        </button>
                         <button type="button" class="sp-btn sp-btn-outline sp-btn-sm sp-reset-password-btn" data-user-id="<?php echo esc_attr($member->ID); ?>" data-user-email="<?php echo esc_attr($member->user_email); ?>">
                             🔐 <?php _e('كلمة المرور', 'saint-porphyrius'); ?>
                         </button>
@@ -583,6 +621,58 @@ document.querySelectorAll('.sp-block-member-btn').forEach(function(btn) {
                 alert('<?php _e('حدث خطأ', 'saint-porphyrius'); ?>');
                 btn.innerHTML = originalText;
                 btn.disabled = false;
+            }
+        });
+    });
+});
+
+// Points-free toggle: lets the admin pick members who book and act without needing points
+document.querySelectorAll('.sp-exempt-toggle-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+        const memberId = btn.getAttribute('data-member-id');
+        const memberName = btn.getAttribute('data-member-name');
+        const makeExempt = btn.getAttribute('data-exempt') !== '1';
+
+        const question = makeExempt
+            ? '<?php echo esc_js(__('السماح لهذا العضو بالحجز والاعتذار بدون نقاط؟', 'saint-porphyrius')); ?>'
+            : '<?php echo esc_js(__('إرجاع هذا العضو لنظام النقاط العادي؟', 'saint-porphyrius')); ?>';
+
+        if (!confirm(memberName + '\n' + question)) {
+            return;
+        }
+
+        btn.disabled = true;
+
+        jQuery.ajax({
+            url: '<?php echo admin_url('admin-ajax.php'); ?>',
+            type: 'POST',
+            data: {
+                action: 'sp_admin_toggle_points_exempt',
+                nonce: '<?php echo wp_create_nonce('sp_admin_nonce'); ?>',
+                member_id: memberId,
+                exempt: makeExempt ? 1 : 0
+            },
+            success: function(response) {
+                btn.disabled = false;
+                if (!response.success) {
+                    alert('<?php _e('خطأ:', 'saint-porphyrius'); ?> ' + (response.data && response.data.message ? response.data.message : ''));
+                    return;
+                }
+                const isExempt = !!response.data.exempt;
+                btn.setAttribute('data-exempt', isExempt ? '1' : '0');
+                btn.classList.toggle('sp-btn-primary', isExempt);
+                btn.classList.toggle('sp-btn-outline', !isExempt);
+                btn.querySelector('.sp-exempt-toggle-label').textContent = isExempt
+                    ? '<?php echo esc_js(__('إلغاء «بدون نقاط»', 'saint-porphyrius')); ?>'
+                    : '<?php echo esc_js(__('بدون نقاط', 'saint-porphyrius')); ?>';
+                const badge = btn.closest('.sp-member-card').querySelector('.sp-exempt-badge');
+                if (badge) { badge.style.display = isExempt ? '' : 'none'; }
+                const counter = document.getElementById('sp-exempt-count');
+                if (counter) { counter.textContent = response.data.total; }
+            },
+            error: function() {
+                btn.disabled = false;
+                alert('<?php _e('حدث خطأ', 'saint-porphyrius'); ?>');
             }
         });
     });

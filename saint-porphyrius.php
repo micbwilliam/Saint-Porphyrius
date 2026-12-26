@@ -3,7 +3,7 @@
  * Plugin Name: Saint Porphyrius
  * Plugin URI: https://saintporphyrius.org
  * Description: A mobile-first church community app with Arabic interface
- * Version: 6.10.1
+ * Version: 6.11.0
  * Author: Michael B. William
  * Author URI: https://michaelbwilliam.com/
  * Text Domain: saint-porphyrius
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('SP_PLUGIN_VERSION', '6.10.1');
+define('SP_PLUGIN_VERSION', '6.11.0');
 define('SP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('SP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -107,7 +107,9 @@ class Saint_Porphyrius {
         require_once SP_PLUGIN_DIR . 'includes/class-sp-point-sharing.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-quiz.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-quiz-ai.php';
+        require_once SP_PLUGIN_DIR . 'includes/class-sp-webpush.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-notifications.php';
+        require_once SP_PLUGIN_DIR . 'includes/class-sp-seasonal.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-social-profile.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-appeals.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-profile-edits.php';
@@ -153,7 +155,7 @@ class Saint_Porphyrius {
         add_action('init', array($this, 'maybe_schedule_cron'));
 
         // Push queue drain. Notifications are queued by the request that triggers them
-        // and actually sent from here, so nobody waits on OneSignal.
+        // and actually sent from here, so nobody waits on the push services.
         add_action('sp_drain_push_queue', array($this, 'cron_drain_push_queue'));
 
         // Lesson-prep AI detection. Same principle as the push queue: submitting a
@@ -314,7 +316,7 @@ class Saint_Porphyrius {
         // Service worker route - serve from root scope
         add_rewrite_rule('^sw\.js$', 'index.php?sp_service_worker=1', 'top');
         
-        // OneSignal service worker - must be at root for push subscription to work
+        // Retired OneSignal worker URL: still answered, with a worker that removes itself
         add_rewrite_rule('^OneSignalSDKWorker\.js$', 'index.php?sp_onesignal_worker=1', 'top');
     }
     
@@ -365,6 +367,8 @@ class Saint_Porphyrius {
             wp_unschedule_event($timestamp, 'sp_drain_push_queue');
         }
 
+        wp_clear_scheduled_hook('sp_event_reminder_cron');
+
         $timestamp = wp_next_scheduled('sp_lesson_prep_reminders');
         if ($timestamp) {
             wp_unschedule_event($timestamp, 'sp_lesson_prep_reminders');
@@ -380,7 +384,7 @@ class Saint_Porphyrius {
      */
     public function maybe_flush_rewrite_rules() {
         // Version this to force flush when new routes are added
-        $flush_version = 'v6.4.0_profile_edit_requests';
+        $flush_version = 'v6.11.0_seasonal';
         if (get_option('sp_flush_rewrite_rules') !== $flush_version) {
             flush_rewrite_rules();
             update_option('sp_flush_rewrite_rules', $flush_version);
@@ -511,6 +515,7 @@ class Saint_Porphyrius {
         add_rewrite_rule('^app/admin/forbidden/?$', 'index.php?sp_app=admin/forbidden', 'top');
         add_rewrite_rule('^app/admin/qr-scanner/?$', 'index.php?sp_app=admin/qr-scanner', 'top');
         add_rewrite_rule('^app/admin/gamification/?$', 'index.php?sp_app=admin/gamification', 'top');
+        add_rewrite_rule('^app/admin/seasonal/?$', 'index.php?sp_app=admin/seasonal', 'top');
         add_rewrite_rule('^app/admin/point-sharing/?$', 'index.php?sp_app=admin/point-sharing', 'top');
         add_rewrite_rule('^app/admin/quizzes/?$', 'index.php?sp_app=admin/quizzes', 'top');
         add_rewrite_rule('^app/admin/notifications/?$', 'index.php?sp_app=admin/notifications', 'top');
@@ -549,17 +554,25 @@ class Saint_Porphyrius {
     public function handle_app_routes() {
         // Handle service worker request
         if (get_query_var('sp_service_worker')) {
-            header('Content-Type: application/javascript');
+            header('Content-Type: application/javascript; charset=utf-8');
             header('Service-Worker-Allowed: /');
+            // The browser must always re-check the worker: it is how push handling gets updated.
+            header('Cache-Control: no-cache, max-age=0');
             readfile(SP_PLUGIN_DIR . 'assets/js/service-worker.js');
             exit;
         }
         
-        // Handle OneSignal service worker request
+        // The OneSignal worker is gone, but browsers that installed it keep asking for
+        // this URL. A 404 would leave the old worker (and its push subscription) in
+        // place indefinitely, so answer with a worker whose only job is to remove itself.
         if (get_query_var('sp_onesignal_worker')) {
-            header('Content-Type: application/javascript');
+            header('Content-Type: application/javascript; charset=utf-8');
             header('Service-Worker-Allowed: /');
-            echo "importScripts('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js');\n";
+            header('Cache-Control: no-cache, max-age=0');
+            echo "self.addEventListener('install', function () { self.skipWaiting(); });\n";
+            echo "self.addEventListener('activate', function (event) {\n";
+            echo "  event.waitUntil(self.registration.unregister());\n";
+            echo "});\n";
             exit;
         }
         
@@ -595,6 +608,24 @@ class Saint_Porphyrius {
             
             // PWA styles
             wp_enqueue_style('sp-pwa-styles', SP_PLUGIN_URL . 'assets/css/pwa.css', array('sp-main-styles'), SP_PLUGIN_VERSION);
+
+            // Seasonal celebration. Loaded only while the festive look is on or a feast
+            // gift is on offer, so switching it off leaves the normal design untouched.
+            $seasonal = SP_Seasonal::get_instance();
+            if ($seasonal->is_theme_on() || $seasonal->has_visible_gifts()) {
+                wp_enqueue_style('sp-seasonal-styles', SP_PLUGIN_URL . 'assets/css/seasonal.css', array('sp-unified-styles'), SP_PLUGIN_VERSION);
+                wp_enqueue_script('sp-seasonal', SP_PLUGIN_URL . 'assets/js/seasonal.js', array(), SP_PLUGIN_VERSION, true);
+                wp_localize_script('sp-seasonal', 'spSeasonal', array(
+                    'theme'   => $seasonal->is_theme_on(),
+                    'snow'    => $seasonal->is_snow_on(),
+                    'ajaxUrl' => admin_url('admin-ajax.php'),
+                    'nonce'   => wp_create_nonce('sp_nonce'),
+                    'strings' => array(
+                        'claimed' => __('✓ تم فتح الهدية', 'saint-porphyrius'),
+                        'error'   => __('تعذّر فتح الهدية. حاول مرة تانية.', 'saint-porphyrius'),
+                    ),
+                ));
+            }
             
             // Main scripts
             // In the HEAD on purpose. The app screens print their logic in inline
@@ -642,37 +673,43 @@ class Saint_Porphyrius {
             // Register service worker inline script
             wp_add_inline_script('sp-pwa-installer', $this->get_service_worker_registration_script());
             
-            // OneSignal push notifications
+            // Native push notifications
             $this->enqueue_push_notification_assets();
         }
     }
     
     /**
-     * Enqueue OneSignal push notification script
+     * Enqueue the native push script (our own VAPID key, no third-party SDK)
      */
     private function enqueue_push_notification_assets() {
-        $notifications = SP_Notifications::get_instance();
-        $push_settings = $notifications->get_settings();
-        
-        if (empty($push_settings['enabled']) || empty($push_settings['app_id'])) {
+        // Subscriptions belong to a member; a logged-out visitor has nothing to subscribe.
+        if (!is_user_logged_in()) {
             return;
         }
-        
-        wp_enqueue_script('sp-onesignal', SP_PLUGIN_URL . 'assets/js/onesignal-init.js', array('jquery'), SP_PLUGIN_VERSION, true);
-        
-        $push_config = array(
-            'appId' => $push_settings['app_id'],
-            'safariWebId' => $push_settings['safari_web_id'],
+
+        $notifications = SP_Notifications::get_instance();
+
+        if (!$notifications->is_configured()) {
+            return;
+        }
+
+        $push_settings = $notifications->get_settings();
+        $user_id = get_current_user_id();
+
+        wp_enqueue_script('sp-push', SP_PLUGIN_URL . 'assets/js/sp-push.js', array('jquery'), SP_PLUGIN_VERSION, true);
+
+        wp_localize_script('sp-push', 'spPushConfig', array(
+            'vapidPublicKey' => SP_WebPush::get_public_key(),
+            'swUrl' => home_url('/sw.js'),
+            'swScope' => '/app/',
             'ajaxUrl' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce('sp_nonce'),
-            'promptDelay' => $push_settings['prompt_delay_seconds'],
+            'promptDelay' => (int) $push_settings['prompt_delay_seconds'],
             'promptMessage' => $push_settings['prompt_message'],
-            'subscriptionPoints' => $push_settings['subscription_points_enabled'] ? $push_settings['subscription_points'] : 0,
-            'userId' => is_user_logged_in() ? get_current_user_id() : 0,
-            'userRole' => is_user_logged_in() ? (current_user_can('manage_options') ? 'admin' : 'member') : '',
-        );
-        
-        wp_localize_script('sp-onesignal', 'spPushConfig', $push_config);
+            // What this member would still earn: 0 once the bonus has been paid.
+            'subscriptionPoints' => $notifications->is_subscription_bonus_due($user_id) ? (int) $push_settings['subscription_points'] : 0,
+            'userId' => $user_id,
+        ));
     }
     
     /**
