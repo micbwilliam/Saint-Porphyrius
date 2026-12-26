@@ -3,7 +3,7 @@
  * Plugin Name: Saint Porphyrius
  * Plugin URI: https://saintporphyrius.org
  * Description: A mobile-first church community app with Arabic interface
- * Version: 6.12.1
+ * Version: 6.13.0
  * Author: Michael B. William
  * Author URI: https://michaelbwilliam.com/
  * Text Domain: saint-porphyrius
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('SP_PLUGIN_VERSION', '6.12.1');
+define('SP_PLUGIN_VERSION', '6.13.0');
 define('SP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('SP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -111,6 +111,8 @@ class Saint_Porphyrius {
         require_once SP_PLUGIN_DIR . 'includes/class-sp-notifications.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-seasonal.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-user-cleanup.php';
+        require_once SP_PLUGIN_DIR . 'includes/class-sp-event-series.php';
+        SP_Event_Series::get_instance(); // hooks its cron
         SP_User_Cleanup::init();
         require_once SP_PLUGIN_DIR . 'includes/class-sp-social-profile.php';
         require_once SP_PLUGIN_DIR . 'includes/class-sp-appeals.php';
@@ -213,6 +215,11 @@ class Saint_Porphyrius {
 
         if (!wp_next_scheduled('sp_lesson_prep_reminders')) {
             wp_schedule_event(time() + 2 * HOUR_IN_SECONDS, 'daily', 'sp_lesson_prep_reminders');
+        }
+
+        // Repeating events: create the occurrences that have come due.
+        if (!wp_next_scheduled('sp_generate_recurring_events')) {
+            wp_schedule_event(time() + 5 * MINUTE_IN_SECONDS, 'hourly', 'sp_generate_recurring_events');
         }
     }
 
@@ -370,6 +377,7 @@ class Saint_Porphyrius {
         }
 
         wp_clear_scheduled_hook('sp_event_reminder_cron');
+        wp_clear_scheduled_hook('sp_generate_recurring_events');
 
         $timestamp = wp_next_scheduled('sp_lesson_prep_reminders');
         if ($timestamp) {

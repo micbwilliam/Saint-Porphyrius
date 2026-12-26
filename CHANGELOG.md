@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.13.0] - 2026-12-27
+
+### Added
+
+#### 🔁 Repeating events
+
+The event form has a new section, **تكرار الفعالية**. Switch it on and the event repeats by itself:
+
+- **How often:** daily, weekly or monthly, every 1, 2, 3… of them ("every 2 weeks").
+- **Weekly:** pick the days of the week — one or several. With none picked, the weekday of the event's own date is used.
+- **Monthly:** the same day of the month as the event's date; in a shorter month, its last day.
+- **Created X days before:** you set how many days before its date each event is created. With 7, next Friday's meeting appears the Friday before — and, if the event is published, members get the usual "new event" notification then.
+- **End date** (optional), and whether each new event gets the same buses.
+
+Each new event is a copy of the **latest event in the series**, so a change made to the most recent one (time, place, points, buses) carries on to the ones after it. Events in a series carry a 🔁 badge in the admin list. To stop, untick the box on any event of the series and save; events already created stay.
+
+Creation runs every hour. An occurrence can never be created twice, and a date that has already passed (for example while repeating was switched off) is skipped rather than created late.
+
 ## [6.12.1] - 2026-12-26
 
 ### Fixed

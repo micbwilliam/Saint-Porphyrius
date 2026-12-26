@@ -46,6 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['sp_event_action'])) {
                 $message = $result->get_error_message();
                 $message_type = 'error';
             } else {
+                if (!empty($result['id']) && empty($result['duplicate'])) {
+                    SP_Event_Series::get_instance()->save_from_form((int) $result['id'], wp_unslash($_POST));
+                }
                 SP_Form_Guard::redirect($events_url, 'created');
             }
         } elseif ($action === 'update' && !empty($_POST['event_id'])) {
@@ -54,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['sp_event_action'])) {
                 $message = $result->get_error_message();
                 $message_type = 'error';
             } else {
+                SP_Event_Series::get_instance()->save_from_form(absint($_POST['event_id']), wp_unslash($_POST));
                 SP_Form_Guard::redirect($events_url, 'updated');
             }
         } elseif ($action === 'delete' && !empty($_POST['event_id'])) {
@@ -420,6 +424,124 @@ $status_labels = array(
             </div>
             <?php endif; ?>
             
+            <?php
+            $sp_series_handler = SP_Event_Series::get_instance();
+            if ($sp_series_handler->is_ready()):
+                $sp_series      = $edit_event ? $sp_series_handler->get_for_event($edit_event) : null;
+                $sp_repeat_on   = $sp_series && $sp_series->is_active;
+                $sp_repeat_freq = $sp_series ? $sp_series->frequency : 'weekly';
+                $sp_repeat_days = $sp_series ? array_map('intval', array_filter(explode(',', (string) $sp_series->weekdays), 'strlen')) : array();
+                $sp_repeat_end  = ($sp_series && !empty($sp_series->ends_on) && $sp_series->ends_on !== '0000-00-00') ? $sp_series->ends_on : '';
+            ?>
+            <div class="sp-form-section" id="sp-repeat-section">
+                <h3 class="sp-form-section-title">🔁 <?php _e('تكرار الفعالية', 'saint-porphyrius'); ?></h3>
+
+                <div class="sp-form-group">
+                    <label class="sp-checkbox-wrapper">
+                        <input type="checkbox" name="repeat_enabled" value="1" id="sp-repeat-toggle" <?php checked($sp_repeat_on); ?>>
+                        <span class="sp-checkbox-label"><?php _e('كرّر هذه الفعالية تلقائياً', 'saint-porphyrius'); ?></span>
+                    </label>
+                    <?php if ($sp_repeat_on): ?>
+                        <small class="sp-form-hint" style="display:block; margin-top:6px;">
+                            <?php echo esc_html($sp_series_handler->describe($sp_series)); ?>
+                            <?php
+                            $sp_next = $sp_series_handler->preview($sp_series, 3);
+                            if ($sp_next) {
+                                echo ' — ' . esc_html__('القادمة:', 'saint-porphyrius') . ' ' . esc_html(implode('، ', array_map(function ($d) { return date_i18n('j M', strtotime($d)); }, $sp_next)));
+                            }
+                            ?>
+                        </small>
+                    <?php endif; ?>
+                </div>
+
+                <div id="sp-repeat-options" style="<?php echo $sp_repeat_on ? '' : 'display:none;'; ?>">
+                    <div class="sp-form-row" style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                        <div class="sp-form-group">
+                            <label class="sp-form-label"><?php _e('التكرار', 'saint-porphyrius'); ?></label>
+                            <select name="repeat_frequency" id="sp-repeat-frequency" class="sp-form-select">
+                                <?php foreach (SP_Event_Series::frequencies() as $sp_fk => $sp_fl): ?>
+                                    <option value="<?php echo esc_attr($sp_fk); ?>" <?php selected($sp_repeat_freq, $sp_fk); ?>><?php echo esc_html($sp_fl); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="sp-form-group">
+                            <label class="sp-form-label"><?php _e('كل', 'saint-porphyrius'); ?> <span id="sp-repeat-unit"></span></label>
+                            <input type="number" name="repeat_interval" class="sp-form-input" min="1" max="52" step="1" inputmode="numeric"
+                                   value="<?php echo esc_attr($sp_series ? (int) $sp_series->interval_n : 1); ?>">
+                        </div>
+                    </div>
+
+                    <div class="sp-form-group" id="sp-repeat-weekdays" style="<?php echo $sp_repeat_freq === 'weekly' ? '' : 'display:none;'; ?>">
+                        <label class="sp-form-label"><?php _e('أيام الأسبوع', 'saint-porphyrius'); ?></label>
+                        <div class="sp-repeat-days">
+                            <?php foreach (SP_Event_Series::weekdays() as $sp_dk => $sp_dl): ?>
+                                <label class="sp-repeat-day">
+                                    <input type="checkbox" name="repeat_weekdays[]" value="<?php echo esc_attr($sp_dk); ?>" <?php checked(in_array((int) $sp_dk, $sp_repeat_days, true)); ?>>
+                                    <span><?php echo esc_html($sp_dl); ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <small class="sp-form-hint"><?php _e('لو ما اخترتش يوم، هنستخدم يوم تاريخ الفعالية.', 'saint-porphyrius'); ?></small>
+                    </div>
+
+                    <div class="sp-form-group" id="sp-repeat-monthly-note" style="<?php echo $sp_repeat_freq === 'monthly' ? '' : 'display:none;'; ?>">
+                        <small class="sp-form-hint"><?php _e('هتتكرر في نفس يوم الشهر بتاع تاريخ الفعالية (ولو الشهر أقصر، في آخر يوم فيه).', 'saint-porphyrius'); ?></small>
+                    </div>
+
+                    <div class="sp-form-group">
+                        <label class="sp-form-label"><?php _e('أنشئ الفعالية قبل موعدها بكام يوم؟', 'saint-porphyrius'); ?></label>
+                        <input type="number" name="repeat_lead_days" class="sp-form-input" min="0" max="<?php echo esc_attr(SP_Event_Series::MAX_LEAD); ?>" step="1" inputmode="numeric"
+                               value="<?php echo esc_attr($sp_series ? (int) $sp_series->lead_days : 7); ?>">
+                        <small class="sp-form-hint"><?php _e('مثال: 7 = كل فعالية تظهر للأعضاء قبل موعدها بأسبوع (ويوصلهم إشعار بيها لو منشورة).', 'saint-porphyrius'); ?></small>
+                    </div>
+
+                    <div class="sp-form-group">
+                        <label class="sp-form-label"><?php _e('تاريخ انتهاء التكرار (اختياري)', 'saint-porphyrius'); ?></label>
+                        <input type="date" name="repeat_ends_on" class="sp-form-input" value="<?php echo esc_attr($sp_repeat_end); ?>">
+                    </div>
+
+                    <div class="sp-form-group">
+                        <label class="sp-checkbox-wrapper">
+                            <input type="checkbox" name="repeat_copy_buses" value="1" <?php checked(!$sp_series || $sp_series->copy_buses); ?>>
+                            <span class="sp-checkbox-label">🚌 <?php _e('انسخ الباصات لكل فعالية جديدة', 'saint-porphyrius'); ?></span>
+                        </label>
+                    </div>
+
+                    <small class="sp-form-hint" style="display:block;">
+                        <?php _e('كل فعالية جديدة بتتنسخ من آخر فعالية في السلسلة، فأي تعديل تعمله على الأخيرة بيكمل مع اللي بعدها. لإيقاف التكرار شيل علامة الصح واحفظ.', 'saint-porphyrius'); ?>
+                    </small>
+                </div>
+            </div>
+            <style>
+            .sp-repeat-days { display: flex; flex-wrap: wrap; gap: 8px; }
+            .sp-repeat-day input { position: absolute; opacity: 0; pointer-events: none; }
+            .sp-repeat-day span { display: inline-block; padding: 8px 14px; border-radius: 999px; border: 2px solid var(--sp-border, #E5E7EB); background: #fff; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+            .sp-repeat-day input:checked + span { border-color: var(--sp-primary, #D4A12A); background: var(--sp-primary, #D4A12A); color: #fff; }
+            .sp-repeat-day input:focus-visible + span { outline: 2px solid var(--sp-primary, #D4A12A); outline-offset: 2px; }
+            </style>
+            <script>
+            (function () {
+                var toggle = document.getElementById('sp-repeat-toggle');
+                var options = document.getElementById('sp-repeat-options');
+                var freq = document.getElementById('sp-repeat-frequency');
+                var days = document.getElementById('sp-repeat-weekdays');
+                var monthly = document.getElementById('sp-repeat-monthly-note');
+                var unit = document.getElementById('sp-repeat-unit');
+                if (!toggle || !options || !freq) return;
+                var units = { daily: '(يوم)', weekly: '(أسبوع)', monthly: '(شهر)' };
+                function refresh() {
+                    options.style.display = toggle.checked ? '' : 'none';
+                    days.style.display = freq.value === 'weekly' ? '' : 'none';
+                    monthly.style.display = freq.value === 'monthly' ? '' : 'none';
+                    unit.textContent = units[freq.value] || '';
+                }
+                toggle.addEventListener('change', refresh);
+                freq.addEventListener('change', refresh);
+                refresh();
+            })();
+            </script>
+            <?php endif; ?>
+
             <div class="sp-form-actions">
                 <button type="submit" id="sp-event-submit" class="sp-btn sp-btn-primary sp-btn-block">
                     <?php echo $edit_event ? __('حفظ التغييرات', 'saint-porphyrius') : __('إنشاء الفعالية', 'saint-porphyrius'); ?>
@@ -704,6 +826,9 @@ $status_labels = array(
                                 </span>
                                 <?php if ($event->is_mandatory): ?>
                                 <span class="sp-mandatory-badge"><?php _e('إلزامي', 'saint-porphyrius'); ?></span>
+                                <?php endif; ?>
+                                <?php if (!empty($event->series_id)): ?>
+                                <span class="sp-status-badge" style="background:#EEF2FF; color:#3730A3;">🔁 <?php _e('متكررة', 'saint-porphyrius'); ?></span>
                                 <?php endif; ?>
                                 <?php if (!empty($event->forbidden_enabled)): ?>
                                 <span class="sp-forbidden-badge">⛔ <?php _e('محروم', 'saint-porphyrius'); ?></span>
