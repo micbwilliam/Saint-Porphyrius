@@ -17,6 +17,14 @@ if (!defined('ABSPATH')) {
 class SP_Seasonal {
 
     const OPTION = 'sp_seasonal_settings';
+    const PREVIEW_META = 'sp_theme_preview';
+
+    /** The looks the app can wear. */
+    private static $themes = array(
+        'original'  => array('class' => '',                    'color' => '#6C9BCF'),
+        'premium'   => array('class' => 'sp-theme-premium',    'color' => '#FBF7EF'),
+        'christmas' => array('class' => 'sp-season-christmas', 'color' => '#7F1D1D'),
+    );
 
     private static $instance = null;
     private $settings = null;
@@ -85,6 +93,13 @@ class SP_Seasonal {
         }
         $settings['gifts'] = $gifts;
 
+        // One look at a time. Sites saved before the third look existed only have the
+        // Christmas switch, so the look is read from it.
+        if (empty($settings['theme']) || !isset(self::$themes[$settings['theme']])) {
+            $settings['theme'] = !empty($settings['theme_enabled']) ? 'christmas' : 'original';
+        }
+        $settings['theme_enabled'] = $settings['theme'] === 'christmas' ? 1 : 0;
+
         $this->settings = $settings;
         return $settings;
     }
@@ -92,8 +107,18 @@ class SP_Seasonal {
     public function update_settings($input) {
         $current = $this->get_settings();
 
+        if (isset($input['theme']) && isset(self::$themes[$input['theme']])) {
+            $theme = $input['theme'];
+        } elseif (array_key_exists('theme_enabled', $input)) {
+            // The old on/off switch: on is Christmas, off goes back to the everyday look.
+            $theme = !empty($input['theme_enabled']) ? 'christmas' : ($current['theme'] === 'christmas' ? 'original' : $current['theme']);
+        } else {
+            $theme = $current['theme'];
+        }
+
         $settings = array(
-            'theme_enabled'  => !empty($input['theme_enabled']) ? 1 : 0,
+            'theme'          => $theme,
+            'theme_enabled'  => $theme === 'christmas' ? 1 : 0,
             'snow_enabled'   => !empty($input['snow_enabled']) ? 1 : 0,
             'banner_enabled' => !empty($input['banner_enabled']) ? 1 : 0,
             'banner_title'   => sanitize_text_field(isset($input['banner_title']) ? $input['banner_title'] : $current['banner_title']),
@@ -145,19 +170,75 @@ class SP_Seasonal {
      * Look
      * ---------------------------------------------------------------- */
 
-    public function is_theme_on() {
+    /** The look every member sees. */
+    public function get_saved_theme() {
         $settings = $this->get_settings();
-        return !empty($settings['theme_enabled']);
+        return $settings['theme'];
+    }
+
+    /**
+     * The look for the person looking. The same as get_saved_theme(), except for an
+     * admin who is trying a look out on their own screen first.
+     */
+    public function get_theme() {
+        $preview = $this->get_preview();
+        return $preview !== '' ? $preview : $this->get_saved_theme();
+    }
+
+    /** The look an admin is trying out for themselves, or ''. */
+    public function get_preview($user_id = 0) {
+        $user_id = $user_id ? (int) $user_id : get_current_user_id();
+        if (!$user_id || !user_can($user_id, 'manage_options')) {
+            return '';
+        }
+        $preview = (string) get_user_meta($user_id, self::PREVIEW_META, true);
+        return isset(self::$themes[$preview]) ? $preview : '';
+    }
+
+    public function set_preview($user_id, $theme) {
+        if (!user_can($user_id, 'manage_options')) {
+            return false;
+        }
+        if ($theme === '' || !isset(self::$themes[$theme]) || $theme === $this->get_saved_theme()) {
+            delete_user_meta($user_id, self::PREVIEW_META);
+            return true;
+        }
+        update_user_meta($user_id, self::PREVIEW_META, $theme);
+        return true;
+    }
+
+    public function set_theme($theme) {
+        if (!isset(self::$themes[$theme])) {
+            return false;
+        }
+        $settings = $this->get_settings();
+        $settings['theme'] = $theme;
+        $this->update_settings($settings);
+        return true;
+    }
+
+    /** Is the Christmas look showing? */
+    public function is_theme_on() {
+        return $this->get_theme() === 'christmas';
+    }
+
+    public function is_premium_on() {
+        return $this->get_theme() === 'premium';
     }
 
     public function is_snow_on() {
         $settings = $this->get_settings();
-        return !empty($settings['theme_enabled']) && !empty($settings['snow_enabled']);
+        return $this->is_theme_on() && !empty($settings['snow_enabled']);
     }
 
-    /** Class added to <body> while the festive look is on. */
+    /** Colour of the phone's status bar for the look showing. */
+    public function theme_color() {
+        return self::$themes[$this->get_theme()]['color'];
+    }
+
+    /** Class added to <body> for the look showing. */
     public function body_class() {
-        return $this->is_theme_on() ? 'sp-season-christmas' : '';
+        return self::$themes[$this->get_theme()]['class'];
     }
 
     /* ------------------------------------------------------------------

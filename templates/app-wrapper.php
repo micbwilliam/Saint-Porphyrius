@@ -62,15 +62,18 @@ if (is_user_logged_in() && in_array($sp_page, $protected_routes, true) && !curre
 <head>
     <meta charset="<?php bloginfo('charset'); ?>">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <?php $sp_seasonal_on = class_exists('SP_Seasonal') && SP_Seasonal::get_instance()->is_theme_on(); ?>
-    <meta name="theme-color" content="<?php echo $sp_seasonal_on ? '#7F1D1D' : '#6C9BCF'; ?>">
+    <?php
+    $sp_look_class = class_exists('SP_Seasonal') ? SP_Seasonal::get_instance()->body_class() : '';
+    $sp_look_color = class_exists('SP_Seasonal') ? SP_Seasonal::get_instance()->theme_color() : '#6C9BCF';
+    ?>
+    <meta name="theme-color" content="<?php echo esc_attr($sp_look_color); ?>">
     <meta name="format-detection" content="telephone=no">
     
     <title><?php echo esc_html(sp_get_page_title($sp_page)); ?> - <?php _e('القديس برفوريوس', 'saint-porphyrius'); ?></title>
     
     <?php wp_head(); ?>
 </head>
-<body class="sp-app-body sp-page-<?php echo esc_attr($sp_page); ?><?php echo $sp_seasonal_on ? ' sp-season-christmas' : ''; ?>">
+<body class="sp-app-body sp-page-<?php echo esc_attr($sp_page); ?><?php echo $sp_look_class !== '' ? ' ' . esc_attr($sp_look_class) : ''; ?>">
     <div class="sp-app">
         <?php
         // Use unified templates for logged-in pages, keep original for auth pages
@@ -285,7 +288,7 @@ function sp_get_page_title($page) {
         'admin/quizzes' => __('إدارة الاختبارات', 'saint-porphyrius'),
         'admin/notifications' => __('الإشعارات', 'saint-porphyrius'),
         'admin/pwa-settings' => __('إعدادات التطبيق', 'saint-porphyrius'),
-        'admin/seasonal' => __('الأعياد والهدايا', 'saint-porphyrius'),
+        'admin/seasonal' => __('المظهر والأعياد', 'saint-porphyrius'),
         'admin/service-instructions' => __('تعليمات الخدمة', 'saint-porphyrius'),
         'admin/social-profiles' => __('الملفات الاجتماعية', 'saint-porphyrius'),
         'admin/point-sharing' => __('إعدادات مشاركة النقاط', 'saint-porphyrius'),

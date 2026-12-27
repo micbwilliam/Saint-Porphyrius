@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.15.0] - 2026-12-27
+
+### Added
+
+#### ✨ A new look for the app, and a three-way switch
+
+The app can now wear one of three looks, chosen on **المظهر والأعياد** (formerly "الأعياد والهدايا") in the admin panel:
+
+- **الشكل الأصلي** — the design as it has always been.
+- **الشكل الجديد (الذهبي)** — a new design in the colours of the family logo: gold, deep espresso brown and warm ivory.
+- **شكل عيد الميلاد** — the Christmas look, unchanged.
+
+Each look has two buttons: **فعّله للجميع** switches every member, and **جرّبه على شاشتي** shows it on your own screen only, so you can walk through the app before anyone else sees it. Switching back is one tap. Nothing changes by itself on update: the app keeps the look it had.
+
+What the new look changes:
+
+- **Navigation bar:** a floating dark bar with newly drawn line icons; the current tab sits on a gold pill.
+- **Cards:** rounder, with a soft layered shadow and a hairline gold edge. The hero card is espresso with gold light and a single sweep of shine when the screen opens.
+- **Home screen:** quick services are a grid of tiles instead of a long list.
+- **Pop-ups:** the install banner, the notification prompt and its confirmation match the look.
+- **Leaderboard:** gold, silver and bronze rows for the top three; your own row is outlined.
+- **Buttons and forms:** gold buttons with dark text, rounder fields with a gold focus ring.
+- **Notifications:** each one is its own card; unread ones are tinted gold.
+- **Sign-in and welcome screens:** the logo on an espresso ground.
+- **Motion:** content settles in when a screen opens, the points number counts up, screens cross-fade, buttons and cards give under the finger. Only movement and fading are animated. The opening, shine and screen-change motion is switched off for people whose phone asks for reduced motion.
+- **Readability:** text that the screens used to draw in gold on white, or in white on gold or pale colours, now sits on a dark ground or uses a deeper gold. Greens, reds and blues are one step deeper.
+
+The emoji inside cards and lists are the same in every look; only the navigation icons are redrawn. The admin screens are restyled but keep their layout.
+
+### Fixed
+
+- **Admin bar title and button were dark on a dark bar** in the original look (the title of every admin screen was almost invisible). They are white now.
+
 ## [6.14.0] - 2026-12-27
 
 ### Added

@@ -3,7 +3,7 @@
  * Plugin Name: Saint Porphyrius
  * Plugin URI: https://saintporphyrius.org
  * Description: A mobile-first church community app with Arabic interface
- * Version: 6.14.0
+ * Version: 6.15.0
  * Author: Michael B. William
  * Author URI: https://michaelbwilliam.com/
  * Text Domain: saint-porphyrius
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('SP_PLUGIN_VERSION', '6.14.0');
+define('SP_PLUGIN_VERSION', '6.15.0');
 define('SP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('SP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -712,6 +712,13 @@ class Saint_Porphyrius {
             
             // PWA styles
             wp_enqueue_style('sp-pwa-styles', SP_PLUGIN_URL . 'assets/css/pwa.css', array('sp-main-styles'), SP_PLUGIN_VERSION);
+
+            // The premium look: one stylesheet and a small script, loaded only while it
+            // is the look showing, so the other two looks never see a byte of it.
+            if (SP_Seasonal::get_instance()->is_premium_on()) {
+                wp_enqueue_style('sp-theme-premium', SP_PLUGIN_URL . 'assets/css/theme-premium.css', array('sp-unified-styles', 'sp-pwa-styles'), SP_PLUGIN_VERSION);
+                wp_enqueue_script('sp-theme-premium', SP_PLUGIN_URL . 'assets/js/theme-premium.js', array(), SP_PLUGIN_VERSION, true);
+            }
 
             // Seasonal celebration. Loaded only while the festive look is on or a feast
             // gift is on offer, so switching it off leaves the normal design untouched.

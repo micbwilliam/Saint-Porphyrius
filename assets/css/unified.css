@@ -1486,6 +1486,19 @@ body.sp-app-body {
 .sp-admin-header {
     background: linear-gradient(135deg, var(--sp-gray-800) 0%, var(--sp-gray-900) 100%);
 }
+/* The bar is dark, so its title and arrow must be light (they were dark on dark). */
+.sp-admin-header .sp-header-title,
+.sp-admin-header .sp-header-back {
+    color: var(--sp-white);
+}
+.sp-admin-header .sp-header-action,
+.sp-admin-header .sp-header-action:hover {
+    color: var(--sp-white) !important;
+}
+.sp-admin-header .sp-header-back:hover,
+.sp-admin-header .sp-header-action:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
 
 .sp-admin-content {
     padding-bottom: var(--sp-space-xl);
